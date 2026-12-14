@@ -1,0 +1,63 @@
+qt_add_executable(MacGlass WIN32
+    main.cpp
+    core/AppConfig.h
+    core/AppConfig.cpp
+    core/LaunchOptions.h
+    core/LaunchOptions.cpp
+    core/SettingsStore.h
+    core/SettingsStore.cpp
+    core/SingleInstanceGuard.h
+    core/SingleInstanceGuard.cpp
+    platform/AppIconProvider.h
+    platform/AppIconProvider.cpp
+    platform/DockBlurOverlay.h
+    platform/DockBlurOverlay.cpp
+    platform/TaskbarManager.h
+    platform/TaskbarManager.cpp
+    platform/Win32Window.h
+    platform/Win32Window.cpp
+    platform/WindowManager.h
+    platform/WindowManager.cpp
+    platform/WindowThumbnailProvider.h
+    platform/WindowThumbnailProvider.cpp
+    bridge/Win32BridgeClient.h
+    bridge/Win32BridgeClient.cpp
+    modules/dock/DockController.h
+    modules/dock/DockController.cpp
+    modules/island/IslandController.h
+    modules/island/IslandController.cpp
+    modules/menubar/MenuBarController.h
+    modules/menubar/MenuBarController.cpp
+)
+
+qt_add_qml_module(MacGlass
+    URI MacGlass
+    VERSION 1.0
+    QML_FILES
+        qml/Main.qml
+        qml/DockWindow.qml
+        qml/DynamicIsland.qml
+        qml/MenuBarWindow.qml
+)
+
+target_include_directories(MacGlass PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+target_link_libraries(MacGlass PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Network
+    Qt6::Quick
+    Qt6::QuickControls2
+    Qt6::Svg
+    nlohmann_json::nlohmann_json
+    dwmapi
+    shell32
+    ole32
+    user32
+)
+
+set_target_properties(MacGlass PROPERTIES
+    WIN32_EXECUTABLE TRUE
+)

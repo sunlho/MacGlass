@@ -1,0 +1,139 @@
+# MacGlass Qt 6 原生迁移 TODO
+
+> **目标**：将 MacGlass 从 `Electron + C# (win32-bridge.exe)` 逐步迁移为 **100% 纯 Qt 6 (QML + C++20) + Win32 原生单进程应用**，源码统一放在 `src/`，使用 **Conan 2 + CMake + CPack** 构建与打包。
+>
+> **迁移策略**：绞杀者模式（Strangler Fig）——先跑通骨架并按需复用 `services/win32-bridge.exe`，随后**每迁移一个 UI 模块，就把该模块依赖的 Win32 能力直接用 C++ 原生实现**，最终彻底移除 Electron 和 C# 桥接。
+
+---
+
+## 技术栈与目录约定
+
+- **工具链**：Qt `6.12.1` (`D:/Qt/6.12.1/mingw_64`) + MinGW `15.1.0` (`D:/Qt/Tools/mingw1510_64`) + Ninja + CMake + Conan 2
+- **目录规划**：
+  ```text
+  src/
+  ├── main.cpp           # 入口、单实例锁、DPI 感知、QML 引擎
+  ├── core/              # 配置(AppConfig/SettingsStore)、日志、事件总线、单实例
+  ├── platform/          # 纯 C++/Win32 原生能力（逐步替代 services/win32-bridge*.cs）
+  ├── bridge/            # 过渡期：复用 win32-bridge.exe（全部迁移完成后删除）
+  ├── modules/           # 各独立业务模块的 C++ ViewModel / Controller
+  └── qml/               # QML 界面与液态玻璃公共组件（GlassPanel、动画、图标等）
+  ```
+
+---
+
+## Phase 0：工程骨架与构建打包链路
+
+- [x] 配置 Conan 2 MinGW 15.1.0 profile（`cmake/conan-mingw64.profile`）与 `conanfile.py`
+- [x] 配置顶层 `CMakeLists.txt`、`CMakePresets.json` 与 `src/CMakeLists.txt`
+- [x] 搭建最小 Qt Quick 透明置顶毛玻璃窗口原型（`src/main.cpp`、`src/qml/Main.qml`）
+- [x] 封装过渡期 `Win32BridgeClient`（复用 `services/win32-bridge.exe serve` 协议）
+- [x] 验证 `cmake --build` 与 `cpack` 自动部署 Qt6/MinGW DLL 生成独立 ZIP 包
+- [ ] 配置 Windows `.rc` 资源文件（嵌入应用图标 `build/icon.png` -> `.ico`、版本信息与 Per-Monitor V2 DPI Manifest）
+- [ ] 接入 NSIS（`cpack -G NSIS`），迁移 `build/installer.nsh` 安装/卸载逻辑
+- [ ] 引入 `spdlog`（通过 Conan 2）建立文件日志与崩溃捕获（MiniDump）
+
+---
+
+## Phase 1：核心基础设施（脱离 Electron 主进程）
+
+- [x] **单实例锁与启动参数**：用 Windows Named Mutex + `QLocalServer` 实现单实例检测与更新后重启等待（替代 `main.js` 的 `requestSingleInstanceLock`）
+- [x] **配置存储兼容**：在 `src/core/SettingsStore` 完整读写 `%APPDATA%\mac-glass-shell` 下现有 JSON 配置，与 Electron 版配置无缝互通
+- [ ] **启动保护与回滚**：将 `services/boot-guard.js` 机制迁移为原生启动健康检查
+- [ ] **多显示器管理**：封装 `ScreenManager`（监听屏幕热插拔、DPI 缩放变化、工作区 `SystemParametersInfo(SPI_SETWORKAREA)`）
+- [ ] **全局快捷键服务**：在 `src/platform/HotkeyService` 用 `RegisterHotKey` / 低级键盘钩子实现 `Alt+Space`、`F3`、`F4`、`Alt+Tab/`` `、Mac 键位映射等
+- [ ] **液态玻璃公共 QML 组件库**：在 `src/qml/components/` 抽离复用的毛玻璃面板、浅色/深色主题切换、微动效与上下文菜单组件
+
+---
+
+## Phase 2：原生平台层第一批 + 低耦合独立 UI 模块
+
+> 这一阶段优先迁移最独立、最易验证的窗口，同时用纯 C++/Win32 替代对应的 `win32-bridge` 子功能。
+
+### 2.1 原生平台层（C++/Win32）
+- [x] **窗口管理服务** (`src/platform/WindowManager`)：
+  - `EnumWindows` 枚举可见窗口、获取标题/进程/路径/图标
+  - 激活前台窗口、最小化、最大化、还原、关闭、强制结束进程
+- [ ] **应用目录与高清图标提取** (`src/platform/AppCatalog` + `QQuickImageProvider`)：
+  - 扫描开始菜单 / 注册表 / UWP 应用（替代 `services/app-catalog.js`、`win32-bridge-appsextra.cs`）
+  - 使用 `IShellItemImageFactory` / `SHGetFileInfoW` 直接向 QML 提供 `image://appicon/...`，免去 PNG 落盘缓存
+  - 集成轻量拼音检索（替代 `pinyin-search.js` / `pinyin-lite.js`）
+
+### 2.2 独立 UI 模块
+- [ ] **聚焦搜索（Spotlight）**：`Alt+Space` 唤起、拼音搜应用、本地文件检索、实时数学计算、回车启动
+- [ ] **设置中心（Settings）**：外观（浅色/深色）、通用、菜单栏、程序坞、快捷键、退出还原任务栏
+- [ ] **应用切换器（Switcher）** & **强制退出（Force Quit）**
+- [ ] **快速查看（QuickLook）**：桌面/资源管理器选中文件按空格预览（图片、文本、代码、PDF/媒体）
+
+---
+
+## Phase 3：桌面外壳核心模块（MenuBar / Dock / Control Center / Island）
+
+### 3.1 原生平台层（C++/Win32）
+- [ ] **系统状态与控制服务**：
+  - 音量与音频设备（COM `IMMDeviceEnumerator` / `IAudioEndpointVolume`，替代 `win32-bridge-audio.cs`）
+  - Wi-Fi / 蓝牙状态与开关（WlanAPI / WinRT，替代 `win32-bridge-wifi.cs`）
+  - 亮度控制（DDC/CI & WMI）、电池状态、CPU/内存占用（替代 `win32-bridge-perf.cs`）
+- [ ] **系统媒体控制（SMTC）**：用 C++/WinRT 直接读取正在播放曲目、封面与播放控制（替代 `services/smtc-reader.ps1`）
+- [ ] **Windows 通知监听**：用 C++/WinRT `UserNotificationListener` 读取系统通知（替代 `services/notif-helper.ps1`）
+- [x] **任务栏隐藏与恢复**：原生隐藏/保护 `Shell_TrayWnd` 与 `Shell_SecondaryTrayWnd`，退出时无条件还原（替代 `win32-bridge-hide.cs`、`taskbarguard.cs`）
+- [ ] **全屏与前台应用监测**：`SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` 实时感知前台窗口变化与全屏游戏/视频状态
+
+### 3.2 核心外壳 UI 模块
+- [x] **顶部菜单栏（MenuBar）**（基础完整版已上线，纯 Qt6/C++ 原生）：
+  - [x] 24px 透明顶栏（覆盖最大化窗口自动切换实底）、左侧徽标系统菜单、当前前台应用名、文件/编辑/显示/窗口/帮助下拉菜单
+  - [x] 右侧物理内存占用监控、电池电量、搜索入口、快捷控制中心、实时中文日期时钟、「关于本机」弹窗
+  - [x] 官方 `ABE_TOP` AppBar 顶部 24 DIP 占位（桌面图标自动按网格下移不遮挡，普通最大化贴菜单栏正下方，仅真全屏收起），退出自动 `ABM_REMOVE` 还原
+  - [ ] 后续增强：多显示器副屏菜单栏同步、系统托盘接管图标迁移（Phase 5）
+- [x] **程序坞（Dock）**（第 1 批核心可用与视觉对齐已完成，纯 Qt6/C++ 原生，零 `win32-bridge.exe` 依赖）：
+  - [x] 三段式布局（固定应用 / 运行中应用 / 最小化窗口 + 下载 + 废纸篓）
+  - [x] 1:1 复刻原版排布引擎（`46ms/88ms/14ms` 指数平滑、纯 GPU 刚体缩放、启动滑入/退出滑出/新应用弹入动画）
+  - [x] 透明留白区鼠标穿透、隐藏/恢复系统任务栏、实时圆角背景模糊窗口（替代 `win32-bridge-dockblur.cs`）、图标形态自动分类（`jail`/`bleed`/`full`）、小屏防溢出自适应缩放
+  - [x] 第 2 批：自动隐藏/全屏避让、增删槽位平滑推开/收拢（`ListModel` 原地 Diff）、固定图标拖动排序 & 拖出 Poof 云雾移除
+  - [x] 第 3 批：最小化窗口真实截图缩略图 + 右下角应用小角标、悬停窗口预览卡片面板、下载堆栈 macOS 扇形展开、多屏底边跟随、外部拖入 `.lnk/.exe`/文件夹固定
+  - [ ] 后续增强：支持「将窗口最小化至应用图标」（`dockMinimizeIntoApp`）开关，开启后最小化窗口收进应用图标、右区不重复显示缩略图
+- [ ] **神奇效果（Genie）**：
+  - 基于 Qt Quick Shader / Mesh 网格变形实现窗口最小化/还原吸入程序坞动画
+  - 支持不同 DPI 缩放的多显示器跨屏动画
+- [ ] **控制中心（Control Center）**：Wi-Fi、蓝牙、专注模式、音量/亮度滑块、正在播放卡片
+- [ ] **通知横幅 & 通知中心**：右上角滑入横幅、悬停停留、右滑清除、按应用分组折叠
+- [x] **灵动岛（Dynamic Island）**（第 1 批核心灵魂已完成）：
+  - [x] 顶部常驻物理弹簧形变胶囊（空闲/悬停/紧凑/展开/提示/HUD/拖拽）
+  - [x] 正在播放（SMTC 实时歌名/歌手/封面 + 动态声波 + 播放控制）、专注番茄钟计时（25m/5m）、原生 COM 音量 HUD、文件暂存架拖入、AI 通知本地 HTTP 接口（`POST http://127.0.0.1:43821/notify/<source>`）
+  - [ ] 第 2 批：中枢工作台扩展 Tab（日程、待办、天气、系统曲线、剪贴板历史、随笔记等按需迁移）
+
+---
+
+## Phase 4：窗口总览与桌面生态模块
+
+- [ ] **启动台（Launchpad）**：全屏毛玻璃背景、应用自动分类、搜索与翻页动画
+- [ ] **调度中心（Mission Control）**：`F3` / 热角触发、基于 DWM 实时缩略图（`DwmRegisterThumbnail`）平铺所有窗口、悬停高亮与点击切换
+- [ ] **台前调度（Stage Manager）**：左侧最近窗口组切换
+- [ ] **桌面小组件（Widgets）**：
+  - 贴合桌面层（位于桌面图标/窗口底层），网格吸附、防重叠、窗口遮挡褪色
+  - 逐步迁移 12 种小组件（时钟、世界时钟、日历+农历、月历、天气、提醒事项、备忘录、正在播放、照片、常用应用、最近使用、电池与系统）
+
+---
+
+## Phase 5：彻底去 C# 化（啃下最复杂的 3 块底层）
+
+> 完成本阶段后，项目将彻底不再依赖 `services/win32-bridge.exe`（45 个 C# 文件 / 15,532 行）。
+
+- [ ] **系统托盘接管与菜单换皮**（替代 `win32-bridge-tray*.cs` 约 190KB）：
+  - 接管 `Shell_NotifyIcon` 图标与高清替换
+  - 使用原生 COM UIAutomation 读取第三方应用自绘托盘菜单（微信、QQ、Clash 等）并交由 QML 重绘 Mac 风格菜单
+- [ ] **桌面鼠标交互与图标避让**（替代 `win32-bridge-desktop*.cs` 约 100KB）：
+  - 接管桌面 `SysListView32` 图标布局（从右上角按列排布、自动避开小组件）
+  - 单击墙纸推开窗口露出桌面、右键空白处弹出 Mac 菜单、`Shift+右键` 放行系统菜单
+- [ ] **窗口守护与最小化拦截**（替代 `win32-bridge-windowguard.cs`、`minsnap.cs`、`reveal.cs`）
+- [ ] **将 `native/guard` (`mgguard32/64`) 纳入 CMake 统一编译**：由顶层 CMake 统一管理构建与打包
+
+---
+
+## Phase 6：清理 Electron、性能调优与正式发布
+
+- [ ] 删除过渡期 `src/bridge/Win32BridgeClient.*`、`services/win32-bridge*.cs` 与 `win32-bridge.exe`
+- [ ] 移除 Electron、`main.js`、`preload.js`、`renderer/` 与 JS 服务层
+- [ ] 原生软件内自动更新（支持镜像测速、SHA-256 校验与回滚）
+- [ ] 性能与稳定性压测：空载内存占用、CPU 唤醒频率、高刷屏帧率、多屏不同 DPI 切换、杀毒/全屏游戏兼容性
+- [ ] 正式发布 CPack NSIS 64 位安装包

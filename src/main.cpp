@@ -1,0 +1,86 @@
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+
+#include "core/AppConfig.h"
+#include "core/LaunchOptions.h"
+#include "core/SettingsStore.h"
+#include "core/SingleInstanceGuard.h"
+#include "modules/dock/DockController.h"
+#include "modules/island/IslandController.h"
+#include "modules/menubar/MenuBarController.h"
+#include "platform/AppIconProvider.h"
+#include "platform/DockBlurOverlay.h"
+#include "platform/TaskbarManager.h"
+#include "platform/Win32Window.h"
+#include "platform/WindowManager.h"
+#include "platform/WindowThumbnailProvider.h"
+
+int main(int argc, char* argv[])
+{
+    QGuiApplication app(argc, argv);
+    app.setOrganizationName(QStringLiteral("MacGlass"));
+    app.setApplicationName(QStringLiteral("MacGlass"));
+    app.setApplicationVersion(QStringLiteral("1.5.0"));
+
+    const macglass::LaunchOptions options = macglass::LaunchOptions::parse(app);
+
+    macglass::SingleInstanceGuard singleInstance(QStringLiteral("MacGlass.QtShell.SingleInstance"));
+    const int waitMs = options.afterUpdate ? options.lockWaitMs : 0;
+    if (!singleInstance.tryAcquire(waitMs)) {
+        singleInstance.notifyPrimaryInstance(options.rawArguments);
+        return 0;
+    }
+    singleInstance.startServer();
+
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+    macglass::AppConfig config;
+    macglass::SettingsStore settingsStore(config.userDataDir());
+    macglass::Win32Window win32Window;
+    macglass::TaskbarManager taskbarManager;
+    macglass::DockBlurOverlay dockBlur;
+    macglass::WindowManager windowManager;
+    macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager);
+    macglass::IslandController islandController(config.smtcScriptPath(), &windowManager);
+    macglass::MenuBarController menuBarController(&windowManager);
+
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager, [&taskbarManager, &dockBlur]() {
+        dockBlur.hide();
+        taskbarManager.restore();
+    });
+
+    QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("appicon"), new macglass::AppIconProvider());
+    engine.addImageProvider(QStringLiteral("winthumb"), new macglass::WindowThumbnailProvider());
+    engine.rootContext()->setContextProperty(QStringLiteral("appConfig"), &config);
+    engine.rootContext()->setContextProperty(QStringLiteral("settingsStore"), &settingsStore);
+    engine.rootContext()->setContextProperty(QStringLiteral("singleInstance"), &singleInstance);
+    engine.rootContext()->setContextProperty(QStringLiteral("launchEnableBlur"), !options.disableBlur);
+    engine.rootContext()->setContextProperty(QStringLiteral("launchModule"), options.moduleName);
+    engine.rootContext()->setContextProperty(QStringLiteral("win32Window"), &win32Window);
+    engine.rootContext()->setContextProperty(QStringLiteral("dockBlur"), &dockBlur);
+    engine.rootContext()->setContextProperty(QStringLiteral("taskbarManager"), &taskbarManager);
+    engine.rootContext()->setContextProperty(QStringLiteral("dockController"), &dockController);
+    engine.rootContext()->setContextProperty(QStringLiteral("islandController"), &islandController);
+    engine.rootContext()->setContextProperty(QStringLiteral("menuBarController"), &menuBarController);
+
+    QObject::connect(
+        &engine,
+        &QQmlApplicationEngine::objectCreationFailed,
+        &app,
+        []() { QCoreApplication::exit(-1); },
+        Qt::QueuedConnection);
+
+    if (options.moduleName == QLatin1String("menubar")) {
+        engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("MenuBarWindow"));
+    } else if (options.moduleName == QLatin1String("dock")) {
+        engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("DockWindow"));
+    } else {
+        engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("DockWindow"));
+        engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("MenuBarWindow"));
+    }
+
+    return app.exec();
+}

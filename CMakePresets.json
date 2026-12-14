@@ -1,0 +1,54 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "qt-mingw-release",
+      "displayName": "Qt 6.12.1 MinGW 15.1.0 (Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-qt/Release",
+      "toolchainFile": "${sourceDir}/build-qt/Release/generators/conan_toolchain.cmake",
+      "environment": {
+        "PATH": "D:/Qt/6.12.1/mingw_64/bin;D:/Qt/Tools/mingw1510_64/bin;D:/Qt/Tools/Ninja;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_PREFIX_PATH": "D:/Qt/6.12.1/mingw_64",
+        "CMAKE_C_COMPILER": "D:/Qt/Tools/mingw1510_64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/Qt/Tools/mingw1510_64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/Qt/Tools/Ninja/ninja.exe"
+      }
+    },
+    {
+      "name": "qt-mingw-debug",
+      "displayName": "Qt 6.12.1 MinGW 15.1.0 (Debug)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-qt/Debug",
+      "toolchainFile": "${sourceDir}/build-qt/Debug/generators/conan_toolchain.cmake",
+      "environment": {
+        "PATH": "D:/Qt/6.12.1/mingw_64/bin;D:/Qt/Tools/mingw1510_64/bin;D:/Qt/Tools/Ninja;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_PREFIX_PATH": "D:/Qt/6.12.1/mingw_64",
+        "CMAKE_C_COMPILER": "D:/Qt/Tools/mingw1510_64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/Qt/Tools/mingw1510_64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/Qt/Tools/Ninja/ninja.exe"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "qt-mingw-release",
+      "configurePreset": "qt-mingw-release"
+    },
+    {
+      "name": "qt-mingw-debug",
+      "configurePreset": "qt-mingw-debug"
+    }
+  ]
+}

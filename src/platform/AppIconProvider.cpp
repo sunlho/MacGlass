@@ -1,0 +1,533 @@
+#include "platform/AppIconProvider.h"
+
+#include <QByteArray>
+#include <QDir>
+#include <QFileInfo>
+#include <QFont>
+#include <QPainter>
+#include <QPainterPath>
+#include <QSvgRenderer>
+#include <algorithm>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <commctrl.h>
+#include <commoncontrols.h>
+#include <objbase.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#endif
+
+namespace macglass {
+
+namespace {
+
+QByteArray builtinSvgData(const QString& key)
+{
+    if (key == QLatin1String("start")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<defs>"
+            "<linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ffffff'/><stop offset='1' stop-color='#e6e8ee'/></linearGradient>"
+            "<linearGradient id='t' x1='0' y1='0' x2='0.9' y2='1'><stop offset='0' stop-color='#4fc6ff'/><stop offset='1' stop-color='#0a6be0'/></linearGradient>"
+            "</defs>"
+            "<rect width='64' height='64' rx='14' fill='url(#bg)'/>"
+            "<rect x='15.2' y='15.2' width='16' height='16' rx='2' fill='url(#t)'/>"
+            "<rect x='33' y='15.2' width='16' height='16' rx='2' fill='url(#t)'/>"
+            "<rect x='15.2' y='33' width='16' height='16' rx='2' fill='url(#t)'/>"
+            "<rect x='33' y='33' width='16' height='16' rx='2' fill='url(#t)'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("finder")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<defs>"
+            "<linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#66cfff'/><stop offset='1' stop-color='#1767ea'/></linearGradient>"
+            "<linearGradient id='l' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#47b2ff'/><stop offset='1' stop-color='#1c74ee'/></linearGradient>"
+            "<linearGradient id='r' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#f4faff'/><stop offset='1' stop-color='#d6ebff'/></linearGradient>"
+            "</defs>"
+            "<rect width='64' height='64' rx='14' fill='url(#bg)'/>"
+            "<rect x='9' y='12.4' width='46' height='33.4' rx='5' fill='#f2f7fe'/>"
+            "<rect x='12.4' y='15.8' width='39.2' height='26.6' rx='2.6' fill='url(#l)'/>"
+            "<path d='M34.6 15.8h17v26.6H34.7c-1.7-4.2-2.2-8.8-1.6-13.2.3-2.3.9-4.6 1.4-6.7.5-2.3.6-4.6.1-6.7z' fill='url(#r)'/>"
+            "<path d='M24.4 23v3.6M40.6 23v3.6' stroke='#10213f' stroke-width='2' stroke-linecap='round'/>"
+            "<path d='M22 33c5.8 3.8 14.2 3.8 20 0' fill='none' stroke='#10213f' stroke-width='2' stroke-linecap='round'/>"
+            "<rect x='20.5' y='50.6' width='23' height='3.4' rx='1.7' fill='#f2f7fe'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("launchpad")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ffffff'/><stop offset='1' stop-color='#e9eaee'/></linearGradient></defs>"
+            "<rect width='64' height='64' rx='14' fill='url(#bg)'/>"
+            "<rect x='11' y='11' width='42' height='9' rx='4.5' fill='#e2e3e8'/>"
+            "<rect x='11' y='26' width='12' height='12' rx='3.4' fill='#3b8cf5'/>"
+            "<rect x='26' y='26' width='12' height='12' rx='3.4' fill='#34c759'/>"
+            "<rect x='41' y='26' width='12' height='12' rx='3.4' fill='#ff4f8b'/>"
+            "<rect x='11' y='41' width='12' height='12' rx='3.4' fill='#ff9f0a'/>"
+            "<rect x='26' y='41' width='12' height='12' rx='3.4' fill='#af52de'/>"
+            "<rect x='41' y='41' width='12' height='12' rx='3.4' fill='#a2a4ab'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("browser")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<defs><linearGradient id='bg' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#38bdf8'/><stop offset='100%' stop-color='#2563eb'/></linearGradient></defs>"
+            "<rect width='64' height='64' rx='14' fill='#ffffff'/>"
+            "<circle cx='32' cy='32' r='24' fill='url(#bg)'/>"
+            "<polygon points='32,14 38,32 32,50 26,32' fill='#ffffff' transform='rotate(42 32 32)'/>"
+            "<polygon points='32,14 38,32 26,32' fill='#ef4444' transform='rotate(42 32 32)'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("terminal")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#2a2a2d'/><stop offset='1' stop-color='#0c0c0d'/></linearGradient></defs>"
+            "<rect width='64' height='64' rx='14' fill='url(#bg)'/>"
+            "<path d='M13 15.5l7 5-7 5' stroke='#f2f2f4' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' fill='none'/>"
+            "<line x1='23' y1='26.5' x2='32' y2='26.5' stroke='#f2f2f4' stroke-width='2.6' stroke-linecap='round'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("notes")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<rect width='64' height='64' rx='14' fill='#fefce8'/>"
+            "<path d='M14 0 H50 A14 14 0 0 1 64 14 V18 H0 V14 A14 14 0 0 1 14 0 Z' fill='#facc15'/>"
+            "<line x1='12' y1='30' x2='52' y2='30' stroke='#cbd5e1' stroke-width='2.5' stroke-linecap='round'/>"
+            "<line x1='12' y1='40' x2='46' y2='40' stroke='#cbd5e1' stroke-width='2.5' stroke-linecap='round'/>"
+            "<line x1='12' y1='50' x2='36' y2='50' stroke='#cbd5e1' stroke-width='2.5' stroke-linecap='round'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("calc")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ececf0'/><stop offset='1' stop-color='#c9cad0'/></linearGradient></defs>"
+            "<rect width='64' height='64' rx='14' fill='url(#bg)'/>"
+            "<rect x='17' y='8.5' width='30' height='48' rx='7' fill='#1f1f22'/>"
+            "<rect x='20.5' y='12.5' width='23' height='9.5' rx='3' fill='#48484c'/>"
+            "<circle cx='24.6' cy='29' r='2.7' fill='#a7a7ad'/><circle cx='32' cy='29' r='2.7' fill='#a7a7ad'/><circle cx='39.4' cy='29' r='2.7' fill='#ff9f0a'/>"
+            "<circle cx='24.6' cy='36' r='2.7' fill='#f2f2f4'/><circle cx='32' cy='36' r='2.7' fill='#f2f2f4'/><circle cx='39.4' cy='36' r='2.7' fill='#ff9f0a'/>"
+            "<circle cx='24.6' cy='43' r='2.7' fill='#f2f2f4'/><circle cx='32' cy='43' r='2.7' fill='#f2f2f4'/><circle cx='39.4' cy='43' r='2.7' fill='#ff9f0a'/>"
+            "<circle cx='24.6' cy='50' r='2.7' fill='#f2f2f4'/><circle cx='32' cy='50' r='2.7' fill='#f2f2f4'/><circle cx='39.4' cy='50' r='2.7' fill='#ff9f0a'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("settings")) {
+        QByteArray svg =
+            "<svg viewBox='0 0 64 64'>"
+            "<defs>"
+            "<linearGradient id='sgb' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#b9bdc4'/><stop offset='1' stop-color='#7d828b'/></linearGradient>"
+            "<linearGradient id='sgg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#f4f5f7'/><stop offset='1' stop-color='#b8bcc4'/></linearGradient>"
+            "</defs>"
+            "<rect width='64' height='64' rx='14' fill='url(#sgb)'/>"
+            "<circle cx='32' cy='32' r='25.5' fill='#3d4046'/>"
+            "<circle cx='32' cy='32' r='24.5' fill='none' stroke='rgba(255,255,255,0.18)' stroke-width='1'/>"
+            "<g fill='url(#sgg)'>";
+        for (int i = 0; i < 12; ++i) {
+            svg += "<rect x='29.2' y='10.5' width='5.6' height='9' rx='1.4' transform='rotate("
+                + QByteArray::number(i * 30) + " 32 32)'/>";
+        }
+        svg += "<circle cx='32' cy='32' r='17'/></g>"
+               "<circle cx='32' cy='32' r='11.5' fill='#55595f'/>"
+               "<circle cx='32' cy='32' r='7' fill='url(#sgg)'/>"
+               "<circle cx='32' cy='32' r='3.2' fill='#55595f'/>"
+               "</svg>";
+        return svg;
+    }
+    if (key == QLatin1String("folder")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<defs>"
+            "<linearGradient id='fb' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#63baf7'/><stop offset='1' stop-color='#3b97ea'/></linearGradient>"
+            "<linearGradient id='ff' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#9cd8ff'/><stop offset='1' stop-color='#5db3f4'/></linearGradient>"
+            "</defs>"
+            "<path d='M4 15.5a5 5 0 0 1 5-5h14.6a4 4 0 0 1 3 1.35L29.5 15H55a5 5 0 0 1 5 5v5H4z' fill='url(#fb)'/>"
+            "<rect x='4' y='19.5' width='56' height='38' rx='5' fill='url(#ff)'/>"
+            "<rect x='5' y='19.5' width='54' height='1.1' rx='0.5' fill='#ffffff' fill-opacity='0.55'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("downloads")) {
+        return QByteArrayLiteral(
+            "<svg viewBox='0 0 64 64'>"
+            "<defs>"
+            "<linearGradient id='dfb' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#63baf7'/><stop offset='1' stop-color='#3b97ea'/></linearGradient>"
+            "<linearGradient id='dff' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#9cd8ff'/><stop offset='1' stop-color='#5db3f4'/></linearGradient>"
+            "</defs>"
+            "<path d='M4 15.5a5 5 0 0 1 5-5h14.6a4 4 0 0 1 3 1.35L29.5 15H55a5 5 0 0 1 5 5v5H4z' fill='url(#dfb)'/>"
+            "<rect x='4' y='19.5' width='56' height='38' rx='5' fill='url(#dff)'/>"
+            "<circle cx='32' cy='38.5' r='10.5' fill='none' stroke='#2f86d6' stroke-width='2.6'/>"
+            "<path d='M32 32.5v11.5M27 39.5l5 5 5-5' fill='none' stroke='#2f86d6' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/>"
+            "</svg>");
+    }
+    if (key == QLatin1String("trashEmpty") || key == QLatin1String("trashFull")) {
+        const bool full = (key == QLatin1String("trashFull"));
+        QByteArray svg = "<svg viewBox='0 0 64 64'>"
+                         "<defs>"
+                         "<linearGradient id='tb' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#f3f4f6'/><stop offset='0.5' stop-color='#d1d5db'/><stop offset='1' stop-color='#f3f4f6'/></linearGradient>"
+                         "<linearGradient id='tr' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ffffff'/><stop offset='1' stop-color='#c8ccd3'/></linearGradient>"
+                         "</defs>";
+        if (full) {
+            svg += "<path d='M18 13l9-5 7 6-4 9-11-2z' fill='#fde68a'/>"
+                   "<path d='M29 10l11-3 6 9-8 6-9-4z' fill='#bae6fd'/>"
+                   "<path d='M38 13l9 1 1 10-9 2-4-6z' fill='#fecaca'/>";
+        }
+        svg += "<path d='M13.5 11.5h37l-3.1 46.2a4 4 0 0 1-4 3.8H20.6a4 4 0 0 1-4-3.8z' fill='url(#tb)' stroke='#ffffff' stroke-width='0.9'/>"
+               "<g stroke='#646a76' stroke-opacity='0.4' stroke-width='1.6' stroke-linecap='round'>"
+               "<path d='M21.5 17l1.4 38'/><path d='M28 17l0.6 39'/><path d='M36 17l-0.6 39'/><path d='M42.5 17l-1.4 38'/>"
+               "</g>"
+               "<rect x='11' y='6.5' width='42' height='6.5' rx='3.25' fill='url(#tr)'/>"
+               "</svg>";
+        return svg;
+    }
+    return {};
+}
+
+} // namespace
+
+AppIconProvider::AppIconProvider()
+    : QQuickImageProvider(QQuickImageProvider::Image, QQmlImageProviderBase::ForceAsynchronousImageLoading)
+{
+}
+
+QImage AppIconProvider::requestImage(const QString& id, QSize* size, const QSize& requestedSize)
+{
+    const int px = std::clamp(
+        std::max(requestedSize.width(), requestedSize.height()) > 0
+            ? std::max(requestedSize.width(), requestedSize.height())
+            : 256,
+        64, 256);
+
+    const QString cacheKey = QStringLiteral("%1@%2").arg(id).arg(px);
+    {
+        QMutexLocker lock(&m_mutex);
+        const auto it = m_cache.constFind(cacheKey);
+        if (it != m_cache.constEnd()) {
+            if (size) {
+                *size = it->size();
+            }
+            return *it;
+        }
+    }
+
+    QImage img;
+    if (id.startsWith(QLatin1String("builtin/"))) {
+        img = renderBuiltinIcon(id.mid(8), px);
+    } else if (id.startsWith(QLatin1String("exe/"))) {
+        const QByteArray b64 = id.mid(4).toUtf8();
+        const QString exePath = QString::fromUtf8(QByteArray::fromBase64(b64, QByteArray::Base64UrlEncoding));
+        img = extractExeIcon(exePath, px);
+        if (img.isNull()) {
+            img = renderFallbackTile(QFileInfo(exePath).completeBaseName(), px);
+        }
+    } else if (id.startsWith(QLatin1String("file/"))) {
+        const QByteArray b64 = id.mid(5).toUtf8();
+        const QString filePath = QString::fromUtf8(QByteArray::fromBase64(b64, QByteArray::Base64UrlEncoding));
+        img = extractRawExeIcon(filePath, px);
+        if (img.isNull()) {
+            img = renderFallbackTile(QFileInfo(filePath).suffix(), px);
+        }
+    }
+
+    if (img.isNull()) {
+        img = renderFallbackTile(id, px);
+    }
+
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_cache.size() > 256) {
+            m_cache.clear();
+        }
+        m_cache.insert(cacheKey, img);
+    }
+    if (size) {
+        *size = img.size();
+    }
+    return img;
+}
+
+QImage AppIconProvider::renderBuiltinIcon(const QString& key, int px) const
+{
+    const QByteArray svg = builtinSvgData(key);
+    if (svg.isEmpty()) {
+        return {};
+    }
+    QSvgRenderer renderer(svg);
+    if (!renderer.isValid()) {
+        return {};
+    }
+    QImage img(px, px, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter painter(&img);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    renderer.render(&painter, QRectF(0, 0, px, px));
+    return img;
+}
+
+AppIconProvider::ShapeAnalysis AppIconProvider::analyzeIconImage(const QImage& img)
+{
+    // 1:1 复刻原版 dock.js classifyIcon() 64x64 形态判定算法
+    constexpr int N = 64;
+    ShapeAnalysis res;
+    if (img.isNull()) {
+        return res;
+    }
+
+    const QImage sample = img.scaled(N, N, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                             .convertToFormat(QImage::Format_ARGB32);
+    int minX = N, maxX = -1, minY = N, maxY = -1;
+    for (int y = 0; y < N; ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(sample.constScanLine(y));
+        for (int x = 0; x < N; ++x) {
+            if (qAlpha(row[x]) > 200) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+    if (maxX < 0) {
+        return res;
+    }
+    const int bw = maxX - minX + 1;
+    const int bh = maxY - minY + 1;
+    if (bh < bw - 3 || bh > bw + 9) {
+        return res; // 非方形 -> jail
+    }
+
+    int opaque = 0;
+    int total = 0;
+    const int yEnd = std::min(N, minY + bw);
+    for (int y = minY; y < yEnd; ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(sample.constScanLine(y));
+        for (int x = minX; x <= maxX; ++x) {
+            ++total;
+            if (qAlpha(row[x]) > 200) {
+                ++opaque;
+            }
+        }
+    }
+    if (total == 0 || static_cast<double>(opaque) / static_cast<double>(total) < 0.86) {
+        return res; // 透明空洞多/不规则轮廓 -> jail
+    }
+
+    res.minX = minX;
+    res.minY = minY;
+    res.bw = bw;
+    res.kind = (bw <= 58) ? IconShapeKind::Full : IconShapeKind::Bleed;
+    return res;
+}
+
+QImage AppIconProvider::roundClipImage(const QImage& src, int px)
+{
+    QImage out(px, px, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(0, 0, px, px), px * 0.225, px * 0.225);
+    p.setClipPath(clip);
+    p.drawImage(QRectF(0, 0, px, px), src);
+    return out;
+}
+
+AppIconProvider::IconShapeKind AppIconProvider::classifyExeIcon(const QString& exePath)
+{
+    static QMutex shapeMutex;
+    static QHash<QString, IconShapeKind> shapeCache;
+    const QString key = exePath.toLower();
+    {
+        QMutexLocker lock(&shapeMutex);
+        const auto it = shapeCache.constFind(key);
+        if (it != shapeCache.constEnd()) {
+            return *it;
+        }
+    }
+    const QImage raw = extractRawExeIcon(exePath, 64);
+    const IconShapeKind kind = analyzeIconImage(raw).kind;
+    {
+        QMutexLocker lock(&shapeMutex);
+        if (shapeCache.size() > 256) {
+            shapeCache.clear();
+        }
+        shapeCache.insert(key, kind);
+    }
+    return kind;
+}
+
+QImage AppIconProvider::extractRawExeIcon(const QString& exePath, int px)
+{
+#ifdef _WIN32
+    if (exePath.isEmpty() || !QFileInfo::exists(exePath)) {
+        return {};
+    }
+    // Windows Shell API (SHCreateItemFromParsingName / SHGetFileInfoW) 严格要求反斜杠路径
+    const std::wstring wPath = QDir::toNativeSeparators(exePath).toStdWString();
+
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool needUninit = SUCCEEDED(comHr);
+    QImage hiRes;
+    {
+        static constexpr IID kIidShellItemImageFactory = {
+            0xBCC18B79, 0xBA16, 0x442F, {0x80, 0xC4, 0x8A, 0x59, 0xC3, 0x0C, 0x46, 0x3B}
+        };
+        IShellItemImageFactory* factory = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(
+                wPath.c_str(), nullptr, kIidShellItemImageFactory, reinterpret_cast<void**>(&factory)))
+            && factory) {
+            HBITMAP hBmp = nullptr;
+            const SIZE reqSize{px, px};
+            HRESULT hr = factory->GetImage(reqSize, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hBmp);
+            if (FAILED(hr) || !hBmp) {
+                hr = factory->GetImage(reqSize, SIIGBF_ICONONLY, &hBmp);
+            }
+            if (SUCCEEDED(hr) && hBmp) {
+                BITMAP bm{};
+                if (GetObjectW(hBmp, sizeof(bm), &bm) && bm.bmWidth > 0 && bm.bmHeight > 0) {
+                    QImage img(bm.bmWidth, bm.bmHeight, QImage::Format_ARGB32);
+                    img.fill(Qt::transparent);
+
+                    BITMAPINFO bi{};
+                    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                    bi.bmiHeader.biWidth = bm.bmWidth;
+                    bi.bmiHeader.biHeight = -bm.bmHeight; // Top-Down
+                    bi.bmiHeader.biPlanes = 1;
+                    bi.bmiHeader.biBitCount = 32;
+                    bi.bmiHeader.biCompression = BI_RGB;
+
+                    HDC hdc = GetDC(nullptr);
+                    const int lines = GetDIBits(hdc, hBmp, 0, static_cast<UINT>(bm.bmHeight),
+                                                img.bits(), &bi, DIB_RGB_COLORS);
+                    ReleaseDC(nullptr, hdc);
+
+                    if (lines > 0) {
+                        bool hasAlpha = false;
+                        bool isStraightAlpha = false;
+                        for (int y = 0; y < img.height(); ++y) {
+                            const auto* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+                            for (int x = 0; x < img.width(); ++x) {
+                                const int a = qAlpha(row[x]);
+                                if (a != 0) {
+                                    hasAlpha = true;
+                                }
+                                if (qRed(row[x]) > a || qGreen(row[x]) > a || qBlue(row[x]) > a) {
+                                    isStraightAlpha = true;
+                                }
+                            }
+                        }
+
+                        if (!hasAlpha) {
+                            img = img.convertToFormat(QImage::Format_RGB32)
+                                     .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                        } else if (isStraightAlpha) {
+                            img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                        } else {
+                            img.reinterpretAsFormat(QImage::Format_ARGB32_Premultiplied);
+                        }
+                        hiRes = std::move(img);
+                    }
+                }
+                DeleteObject(hBmp);
+            }
+            factory->Release();
+        }
+    }
+    if (needUninit) {
+        CoUninitialize();
+    }
+    if (!hiRes.isNull()) {
+        if (hiRes.width() != px || hiRes.height() != px) {
+            hiRes = hiRes.scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        return hiRes;
+    }
+
+    HICON hIcon = nullptr;
+    static constexpr IID kIidIImageList = {
+        0x46EB5926, 0x582E, 0x4017, {0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50}
+    };
+    SHFILEINFOW sfi{};
+    if (SHGetFileInfoW(wPath.c_str(), 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX)) {
+        IImageList* imgList = nullptr;
+        if (SUCCEEDED(SHGetImageList(SHIL_EXTRALARGE, kIidIImageList, reinterpret_cast<void**>(&imgList))) && imgList) {
+            imgList->GetIcon(sfi.iIcon, ILD_TRANSPARENT, &hIcon);
+            imgList->Release();
+        }
+    }
+    if (!hIcon) {
+        SHFILEINFOW fallback{};
+        if (SHGetFileInfoW(wPath.c_str(), 0, &fallback, sizeof(fallback), SHGFI_ICON | SHGFI_LARGEICON)) {
+            hIcon = fallback.hIcon;
+        }
+    }
+    if (!hIcon) {
+        return {};
+    }
+
+    QImage img = QImage::fromHICON(hIcon);
+    DestroyIcon(hIcon);
+    if (img.isNull()) {
+        return {};
+    }
+    img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (img.width() != px || img.height() != px) {
+        img = img.scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    return img;
+#else
+    Q_UNUSED(exePath);
+    Q_UNUSED(px);
+    return {};
+#endif
+}
+
+QImage AppIconProvider::extractExeIcon(const QString& exePath, int px) const
+{
+    const QImage raw = extractRawExeIcon(exePath, px);
+    if (raw.isNull()) {
+        return {};
+    }
+    const ShapeAnalysis shape = analyzeIconImage(raw);
+    if (shape.kind == IconShapeKind::Bleed) {
+        return roundClipImage(raw, px);
+    }
+    if (shape.kind == IconShapeKind::Full) {
+        // 裁去自带外围透明留白并按 22.5% 圆角铺满
+        const double scale = static_cast<double>(raw.width()) / 64.0;
+        const QRect crop(
+            std::clamp(static_cast<int>(std::floor(shape.minX * scale)), 0, raw.width() - 1),
+            std::clamp(static_cast<int>(std::floor(shape.minY * scale)), 0, raw.height() - 1),
+            std::clamp(static_cast<int>(std::ceil(shape.bw * scale)), 1, raw.width()),
+            std::clamp(static_cast<int>(std::ceil(shape.bw * scale)), 1, raw.height()));
+        const QImage cropped = raw.copy(crop.intersected(raw.rect()));
+        return roundClipImage(cropped.scaled(px, px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), px);
+    }
+    // Jail：返回纯净透明图标，由 QML 矢量圆角白底磁贴承载
+    return raw;
+}
+
+QImage AppIconProvider::renderFallbackTile(const QString& label, int px) const
+{
+    QImage img(px, px, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const qreal r = px * 0.22;
+    p.setBrush(QColor(58, 123, 213));
+    p.setPen(Qt::NoPen);
+    p.drawRoundedRect(QRectF(0, 0, px, px), r, r);
+
+    const QString ch = label.trimmed().isEmpty() ? QStringLiteral("A") : label.trimmed().left(1).toUpper();
+    QFont font(QStringLiteral("Segoe UI"), static_cast<int>(px * 0.42), QFont::DemiBold);
+    p.setFont(font);
+    p.setPen(Qt::white);
+    p.drawText(QRectF(0, 0, px, px), Qt::AlignCenter, ch);
+    return img;
+}
+
+} // namespace macglass

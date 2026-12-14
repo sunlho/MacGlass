@@ -1,0 +1,80 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+#include <QVector>
+
+namespace macglass {
+
+struct PinnedAppItem {
+    QString id;
+    QString name;
+    QString icon;
+    QString target;
+    QString processMatch;
+};
+
+class SettingsStore : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(double dockScale READ dockScale WRITE setDockScale NOTIFY settingsChanged)
+    Q_PROPERTY(bool dockMagnification READ dockMagnification WRITE setDockMagnification NOTIFY settingsChanged)
+    Q_PROPERTY(double dockMagAmount READ dockMagAmount WRITE setDockMagAmount NOTIFY settingsChanged)
+    Q_PROPERTY(bool dockAutoHide READ dockAutoHide WRITE setDockAutoHide NOTIFY settingsChanged)
+    Q_PROPERTY(double dockHideDelay READ dockHideDelay WRITE setDockHideDelay NOTIFY settingsChanged)
+    Q_PROPERTY(bool fullscreenAutoHide READ fullscreenAutoHide WRITE setFullscreenAutoHide NOTIFY settingsChanged)
+    Q_PROPERTY(bool hideWindowsTaskbar READ hideWindowsTaskbar WRITE setHideWindowsTaskbar NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY settingsChanged)
+
+public:
+    explicit SettingsStore(QString userDataDir, QObject* parent = nullptr);
+
+    void load();
+    bool save() const;
+
+    double dockScale() const { return m_dockScale; }
+    bool dockMagnification() const { return m_dockMagnification; }
+    double dockMagAmount() const { return m_dockMagAmount; }
+    bool dockAutoHide() const { return m_dockAutoHide; }
+    double dockHideDelay() const { return m_dockHideDelay; }
+    bool fullscreenAutoHide() const { return m_fullscreenAutoHide; }
+    bool hideWindowsTaskbar() const { return m_hideWindowsTaskbar; }
+    QString themeMode() const { return m_themeMode; }
+
+    void setDockScale(double scale);
+    void setDockMagnification(bool enabled);
+    void setDockMagAmount(double amount);
+    void setDockAutoHide(bool autoHide);
+    void setDockHideDelay(double seconds);
+    void setFullscreenAutoHide(bool enabled);
+    void setHideWindowsTaskbar(bool hide);
+    void setThemeMode(const QString& mode);
+
+    const QVector<PinnedAppItem>& pinnedApps() const { return m_pinnedApps; }
+    bool isPinned(const QString& processName, const QString& exePath) const;
+    void pinApp(const PinnedAppItem& item);
+    void unpinAppById(const QString& id);
+    void reorderPinnedApp(int fromIndex, int toIndex);
+    void resetDefaultPinnedApps();
+
+signals:
+    void settingsChanged();
+    void pinnedAppsChanged();
+
+private:
+    static QVector<PinnedAppItem> defaultPinnedApps();
+    QString stateFilePath() const;
+
+    QString m_userDataDir;
+    double m_dockScale = 1.0;
+    bool m_dockMagnification = true;
+    double m_dockMagAmount = 1.65;
+    bool m_dockAutoHide = false;
+    double m_dockHideDelay = 1.0;
+    bool m_fullscreenAutoHide = true;
+    bool m_hideWindowsTaskbar = true;
+    QString m_themeMode = QStringLiteral("dark");
+    QVector<PinnedAppItem> m_pinnedApps;
+};
+
+} // namespace macglass

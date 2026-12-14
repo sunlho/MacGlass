@@ -1,0 +1,1734 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Window {
+    id: root
+
+    // ---- 多显示器底边跟随 ----
+    property int activeScreenIndex: 0
+    readonly property var targetScreen: {
+        var list = Qt.application.screens
+        if (!list || list.length === 0) return Screen
+        var idx = Math.max(0, Math.min(list.length - 1, activeScreenIndex))
+        return list[idx]
+    }
+    readonly property real screenW: targetScreen ? targetScreen.width : Screen.width
+    readonly property real screenH: targetScreen ? targetScreen.height : Screen.height
+    readonly property real screenX: targetScreen ? targetScreen.virtualX : 0
+    readonly property real screenY: targetScreen ? targetScreen.virtualY : 0
+    readonly property real screenAvailH: targetScreen ? targetScreen.desktopAvailableHeight : Screen.desktopAvailableHeight
+
+    readonly property bool isDark: settingsStore.themeMode !== "light"
+
+    // 原版 applySizing() 小屏防溢出自适应缩放
+    readonly property int totalItemCount: dockController.pinnedItems.length
+                                          + dockController.runningItems.length
+                                          + dockController.minimizedItems.length + 2
+    readonly property int dividerCount: dockController.runningItems.length > 0 ? 2 : 1
+    readonly property real baseTile: {
+        var want = Math.max(28, Math.min(84, Math.round(56 * settingsStore.dockScale)))
+        if (totalItemCount > 0 && screenW > 320) {
+            var availW = screenW * 0.92 - dividerCount * Math.round(want * 0.46) - 28
+            var fit = Math.floor(availW / totalItemCount)
+            if (fit < want) {
+                want = Math.max(28, fit)
+            }
+        }
+        return want
+    }
+    readonly property real padY: Math.round(baseTile * 0.13)
+    readonly property real padX: Math.round(baseTile * 0.09)
+    readonly property real floatMargin: Math.round(baseTile * 0.12)
+    readonly property real slabHeight: baseTile + padY * 2
+    readonly property real dividerWidth: Math.round(baseTile * 0.46)
+    readonly property real maxScale: settingsStore.dockMagnification ? Math.max(1.0, Math.min(2.0, settingsStore.dockMagAmount)) : 1.0
+    readonly property real magRange: 3.0 // 原版 MAG_RANGE = 3 个格子
+
+    // ---- 持久化的 ListModel（支持原地 Diff，增删单个图标时其余 delegate 零销毁、平滑推开/收拢） ----
+    ListModel {
+        id: dockModel
+    }
+
+    // ---- 排布引擎状态 ----
+    property real layA: 0.0
+    property real layTarget: 0.0
+    property real pointerX: -1e5
+    property real smoothX: -1e5
+    property bool insideDock: false
+    property real restContentWidth: baseTile * 8
+    property real extraWidth: 0.0
+    property bool growAnimating: false
+
+    // ---- 启动 / 退出 / 自动隐藏状态 ----
+    property real shellSlideY: slabHeight + floatMargin + 24
+    property bool isExiting: false
+    property bool bootFinished: false
+    property bool edgeRevealed: false
+    property bool autoHidden: false
+
+    // ---- 固定图标拖动排序 & 拖出移除状态 ----
+    property bool dragActive: false
+    property int dragFromIndex: -1
+    property int dragTargetIndex: -1
+    property string dragItemId: ""
+    property string dragItemIcon: ""
+    property bool dragItemJail: false
+    property real dragGhostX: 0
+    property real dragGhostY: 0
+    property bool dragWillRemove: false
+
+    property string hoveredTooltip: ""
+    property real tooltipCenterX: width / 2
+    property string hoveredProcessName: ""
+    property real hoveredAnchorX: width / 2
+    property string statusBanner: ""
+    property var ctxItem: null
+
+    property bool externalDropHovered: false
+
+    // ---- 悬停窗口预览卡片（winPopover）& 下载堆栈（dlPopover）状态 ----
+    property bool winPopoverOpen: false
+    property string winPopoverProc: ""
+    property var winPopoverItems: []
+    property real winPopoverAnchorX: width / 2
+    property int thumbRefreshSeq: 0
+
+    property bool dlPopoverOpen: false
+    property real dlFanProgress: 0.0
+    property var dlStackItems: []
+    property real dlPopoverAnchorX: width / 2
+
+    readonly property bool anyPopoverOpen: winPopoverOpen || dlPopoverOpen
+    readonly property real restShellWidth: restContentWidth + padX * 2
+    readonly property real maxMagExtraWidth: baseTile * (maxScale - 1.0) * 4.5 + 80
+    readonly property real shellRestLeft: (width - restShellWidth) / 2
+
+    width: Math.min(screenW - 16, Math.max(640, Math.ceil(restShellWidth + maxMagExtraWidth)))
+    // 固定足够容纳悬停预览与下载堆栈的高度，绝不在开关弹窗时改 OS 窗口高度/Y（上方透明区由 hitTestTimer 自动穿透）
+    height: Math.min(screenH - 48, 430)
+    x: Math.round(screenX + (screenW - width) / 2)
+    y: Math.round(screenY + (settingsStore.hideWindowsTaskbar ? screenH : screenAvailH) - height - floatMargin)
+    visible: true
+    color: "transparent"
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+    title: "MacGlass Dock"
+
+    Component.onCompleted: {
+        win32Window.applyShellOverlayStyle(root, false)
+        syncDockModel(true)
+        recomputeLayout()
+        bootRevealTimer.start()
+    }
+
+    // ---- 将 DockController 三段数据原地 Diff 同步进 dockModel ----
+    function buildDesiredSlots() {
+        var list = []
+        var pinned = dockController.pinnedItems
+        var running = dockController.runningItems
+        var minimized = dockController.minimizedItems
+
+        for (var i = 0; i < pinned.length; ++i) {
+            list.push({
+                slotKey: "pinned:" + pinned[i].id,
+                kind: "pinned",
+                isItem: true,
+                pinnedIdx: i,
+                itemId: String(pinned[i].id || ""),
+                name: String(pinned[i].name || ""),
+                target: String(pinned[i].target || ""),
+                processName: String(pinned[i].processName || ""),
+                exePath: "",
+                iconUrl: String(pinned[i].iconUrl || ""),
+                thumbUrl: "",
+                useJail: Boolean(pinned[i].useJail),
+                running: Boolean(pinned[i].running),
+                hwnd: Number(pinned[i].hwnd || 0),
+                isVirtual: Boolean(pinned[i].isVirtual)
+            })
+        }
+
+        if (running.length > 0) {
+            list.push({
+                slotKey: "div:mid",
+                kind: "divider",
+                isItem: false,
+                pinnedIdx: -1,
+                itemId: "", name: "", target: "", processName: "", exePath: "",
+                iconUrl: "", thumbUrl: "", useJail: false, running: false, hwnd: 0, isVirtual: false
+            })
+            for (var j = 0; j < running.length; ++j) {
+                list.push({
+                    slotKey: "running:" + running[j].processName,
+                    kind: "running",
+                    isItem: true,
+                    pinnedIdx: -1,
+                    itemId: String(running[j].id || ""),
+                    name: String(running[j].name || ""),
+                    target: "",
+                    processName: String(running[j].processName || ""),
+                    exePath: String(running[j].exePath || ""),
+                    iconUrl: String(running[j].iconUrl || ""),
+                    thumbUrl: "",
+                    useJail: Boolean(running[j].useJail),
+                    running: true,
+                    hwnd: Number(running[j].hwnd || 0),
+                    isVirtual: false
+                })
+            }
+        }
+
+        list.push({
+            slotKey: "div:right",
+            kind: "divider",
+            isItem: false,
+            pinnedIdx: -1,
+            itemId: "", name: "", target: "", processName: "", exePath: "",
+            iconUrl: "", useJail: false, running: false, hwnd: 0, isVirtual: false
+        })
+
+        for (var k = 0; k < minimized.length; ++k) {
+            list.push({
+                slotKey: "min:" + minimized[k].hwnd,
+                kind: "minimized",
+                isItem: true,
+                pinnedIdx: -1,
+                itemId: String(minimized[k].id || ""),
+                name: String(minimized[k].name || ""),
+                target: "",
+                processName: String(minimized[k].processName || ""),
+                exePath: "",
+                iconUrl: String(minimized[k].iconUrl || ""),
+                thumbUrl: String(minimized[k].thumbUrl || ""),
+                useJail: Boolean(minimized[k].useJail),
+                running: false,
+                hwnd: Number(minimized[k].hwnd || 0),
+                isVirtual: false
+            })
+        }
+
+        list.push({
+            slotKey: "sys:downloads",
+            kind: "downloads",
+            isItem: true,
+            pinnedIdx: -1,
+            itemId: "downloads", name: "下载", target: "", processName: "", exePath: "",
+            iconUrl: "image://appicon/builtin/downloads", thumbUrl: "", useJail: false, running: false, hwnd: 0, isVirtual: false
+        })
+
+        list.push({
+            slotKey: "sys:trash",
+            kind: "trash",
+            isItem: true,
+            pinnedIdx: -1,
+            itemId: "trash",
+            name: dockController.recycleCount > 0 ? ("废纸篓 (" + dockController.recycleCount + ")") : "废纸篓",
+            target: "", processName: "", exePath: "",
+            iconUrl: dockController.recycleCount > 0 ? "image://appicon/builtin/trashFull" : "image://appicon/builtin/trashEmpty",
+            thumbUrl: "",
+            useJail: false, running: false, hwnd: 0, isVirtual: false
+        })
+        return list
+    }
+
+    function syncDockModel(initial) {
+        var desired = buildDesiredSlots()
+        var desiredMap = {}
+        for (var i = 0; i < desired.length; ++i) {
+            desiredMap[desired[i].slotKey] = desired[i]
+        }
+
+        // 1. 标记已消失的槽位为 leaving（平滑收拢后再删除）
+        for (var m = 0; m < dockModel.count; ++m) {
+            var cur = dockModel.get(m)
+            if (!desiredMap[cur.slotKey]) {
+                if (initial) {
+                    dockModel.remove(m)
+                    --m
+                } else if (!cur.leaving) {
+                    dockModel.setProperty(m, "leaving", true)
+                    dockModel.setProperty(m, "targetGrow", 0.0)
+                    growAnimating = true
+                }
+            }
+        }
+
+        // 2. 更新已有槽位或按正确顺序插入新槽位
+        var insertCursor = 0
+        for (var d = 0; d < desired.length; ++d) {
+            var item = desired[d]
+            var foundIdx = -1
+            for (var scan = 0; scan < dockModel.count; ++scan) {
+                if (dockModel.get(scan).slotKey === item.slotKey) {
+                    foundIdx = scan
+                    break
+                }
+            }
+            if (foundIdx >= 0) {
+                if (foundIdx !== insertCursor) {
+                    dockModel.move(foundIdx, insertCursor, 1)
+                }
+                dockModel.setProperty(insertCursor, "pinnedIdx", item.pinnedIdx)
+                dockModel.setProperty(insertCursor, "name", item.name)
+                dockModel.setProperty(insertCursor, "target", item.target)
+                dockModel.setProperty(insertCursor, "iconUrl", item.iconUrl)
+                dockModel.setProperty(insertCursor, "thumbUrl", item.thumbUrl)
+                dockModel.setProperty(insertCursor, "useJail", item.useJail)
+                dockModel.setProperty(insertCursor, "running", item.running)
+                dockModel.setProperty(insertCursor, "hwnd", item.hwnd)
+                if (dockModel.get(insertCursor).leaving) {
+                    dockModel.setProperty(insertCursor, "leaving", false)
+                    dockModel.setProperty(insertCursor, "targetGrow", 1.0)
+                    growAnimating = true
+                }
+            } else {
+                var startGrow = (initial || !bootFinished) ? 1.0 : 0.01
+                var rowObj = Object.assign({
+                    grow: startGrow,
+                    targetGrow: 1.0,
+                    leaving: false,
+                    curX: 0.0,
+                    curScale: 1.0,
+                    curShift: 0.0,
+                    dragOffset: 0.0
+                }, item)
+                dockModel.insert(insertCursor, rowObj)
+                if (startGrow < 1.0) {
+                    growAnimating = true
+                }
+            }
+            ++insertCursor
+            // 跳过紧跟在当前位置后面的 leaving 槽位，保持它们原地收拢
+            while (insertCursor < dockModel.count && dockModel.get(insertCursor).leaving) {
+                ++insertCursor
+            }
+        }
+        recomputeLayout()
+    }
+
+    Connections {
+        target: dockController
+        function onDockItemsChanged() { root.syncDockModel(false) }
+        function onRecycleCountChanged() { root.syncDockModel(false) }
+        function onForegroundFullscreenChanged() { root.updateAutoHideState() }
+        function onVirtualTargetTriggered(target) {
+            if (target === "__spotlight__") {
+                root.showBanner("启动台 / 聚焦搜索模块迁移中")
+            } else if (target === "__startmenu__") {
+                root.showBanner("开始菜单模块迁移中")
+            }
+        }
+    }
+
+    Connections {
+        target: settingsStore
+        function onSettingsChanged() { root.updateAutoHideState() }
+    }
+
+    Connections {
+        target: singleInstance
+        function onSecondInstanceActivated(args) {
+            root.edgeRevealed = true
+            root.updateAutoHideState()
+            root.show()
+            root.raise()
+            root.showBanner("MacGlass 已在运行")
+        }
+    }
+
+    Connections {
+        target: menuBarController
+        function onRequestAppQuit() {
+            root.requestAnimatedQuit()
+        }
+    }
+
+    // ---- 模糊底板同步 ----
+    function syncBlurLayer() {
+        if (!launchEnableBlur || isExiting) {
+            dockBlur.hide()
+            return
+        }
+        dockBlur.syncToSlab(
+            root,
+            dockShell.x + dockSlab.x,
+            dockShell.y + dockSlab.y,
+            dockSlab.width,
+            dockSlab.height,
+            dockSlab.radius)
+    }
+
+    onShellSlideYChanged: syncBlurLayer()
+    onXChanged: syncBlurLayer()
+    onYChanged: syncBlurLayer()
+    onWidthChanged: syncBlurLayer()
+    onHeightChanged: syncBlurLayer()
+
+    // ---- 自动隐藏 & 全屏避让（1:1 复刻原版 dock.js updateAutoHideState） ----
+    function updateAutoHideState() {
+        if (!bootFinished || isExiting) {
+            return
+        }
+        var autoHideOn = settingsStore.dockAutoHide
+        var fsHide = dockController.foregroundFullscreen && settingsStore.fullscreenAutoHide
+        var shouldHide = (autoHideOn || fsHide)
+            && !insideDock
+            && !edgeRevealed
+            && !contextMenu.visible
+            && !anyPopoverOpen
+            && !dragActive
+
+        if (shouldHide === autoHidden) {
+            return
+        }
+        autoHidden = shouldHide
+        if (shouldHide) {
+            autoHideSlideIn.stop()
+            hoveredTooltip = ""
+            layTarget = 0.0
+            autoHideSlideOut.start()
+        } else {
+            autoHideSlideOut.stop()
+            autoHideSlideIn.start()
+        }
+    }
+
+    Timer {
+        id: edgeHideTimer
+        interval: Math.max(300, Math.round(settingsStore.dockHideDelay * 1000))
+        repeat: false
+        onTriggered: {
+            root.edgeRevealed = false
+            root.updateAutoHideState()
+        }
+    }
+
+    Timer {
+        id: bootRevealTimer
+        interval: 60
+        repeat: false
+        onTriggered: bootInAnim.start()
+    }
+
+    NumberAnimation {
+        id: bootInAnim
+        target: root
+        property: "shellSlideY"
+        to: 0
+        duration: 550
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.25, 0.75, 0.35, 1.0, 1.0, 1.0]
+        onFinished: {
+            root.bootFinished = true
+            root.updateAutoHideState()
+        }
+    }
+
+    NumberAnimation {
+        id: autoHideSlideOut
+        target: root
+        property: "shellSlideY"
+        to: root.slabHeight + root.floatMargin + 24
+        duration: 400
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.50, 0.0, 0.84, 0.36, 1.0, 1.0]
+    }
+
+    NumberAnimation {
+        id: autoHideSlideIn
+        target: root
+        property: "shellSlideY"
+        to: 0
+        duration: 340
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+    }
+
+    NumberAnimation {
+        id: exitOutAnim
+        target: root
+        property: "shellSlideY"
+        to: root.slabHeight + root.floatMargin + 24
+        duration: 340
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.55, 0.0, 0.85, 0.4, 1.0, 1.0]
+        onFinished: Qt.quit()
+    }
+
+    function requestAnimatedQuit() {
+        if (isExiting) {
+            return
+        }
+        isExiting = true
+        insideDock = false
+        layTarget = 0.0
+        hoveredTooltip = ""
+        dockBlur.hide()
+        exitOutAnim.start()
+    }
+
+    function showBanner(msg) {
+        statusBanner = msg
+        bannerTimer.restart()
+    }
+
+    Timer {
+        id: bannerTimer
+        interval: 2200
+        onTriggered: root.statusBanner = ""
+    }
+
+    function openDownloadsPopover(anchorX) {
+        if (dlPopoverOpen) {
+            closeDownloadsFan()
+            return
+        }
+        winPopoverOpen = false
+        dlStackItems = dockController.listDownloadsStack(6)
+        dlPopoverAnchorX = anchorX
+        dlPopoverOpen = true
+        dlFanCloseAnim.stop()
+        dlFanOpenAnim.restart()
+        layTarget = 0.0
+        hoveredTooltip = ""
+    }
+
+    function closeDownloadsFan() {
+        if (!dlPopoverOpen) {
+            return
+        }
+        dlFanOpenAnim.stop()
+        dlFanCloseAnim.restart()
+    }
+
+    NumberAnimation {
+        id: dlFanOpenAnim
+        target: root
+        property: "dlFanProgress"
+        to: 1.0
+        duration: 320
+        easing.type: Easing.OutBack
+        easing.overshoot: 0.75
+    }
+
+    NumberAnimation {
+        id: dlFanCloseAnim
+        target: root
+        property: "dlFanProgress"
+        to: 0.0
+        duration: 200
+        easing.type: Easing.InCubic
+        onFinished: root.dlPopoverOpen = false
+    }
+
+    function openWindowPopoverFor(procName, anchorX) {
+        if (!procName || procName.length === 0 || dlPopoverOpen || contextMenu.visible || dragActive) {
+            return
+        }
+        var wins = dockController.windowsForProcess(procName)
+        if (!wins || wins.length === 0) {
+            winPopoverOpen = false
+            return
+        }
+        thumbRefreshSeq += 1
+        winPopoverProc = procName
+        winPopoverItems = wins
+        winPopoverAnchorX = anchorX
+        winPopoverOpen = true
+    }
+
+    Timer {
+        id: hoverPreviewTimer
+        interval: 380
+        repeat: false
+        onTriggered: {
+            if (root.insideDock && root.hoveredProcessName.length > 0 && !root.dlPopoverOpen && !contextMenu.visible && !root.dragActive) {
+                root.openWindowPopoverFor(root.hoveredProcessName, root.hoveredAnchorX)
+            }
+        }
+    }
+
+    Timer {
+        id: popoverCloseTimer
+        interval: 260
+        repeat: false
+        onTriggered: {
+            if (!root.insideDock && !winPopoverHover.hovered) {
+                root.winPopoverOpen = false
+            }
+        }
+    }
+
+    // ---- 25ms 全局指针检测：透明区域自动鼠标穿透 + 自动隐藏底边呼出 + 多屏跟随 ----
+    Timer {
+        id: hitTestTimer
+        interval: 25
+        running: root.visible && !root.isExiting
+        repeat: true
+        onTriggered: {
+            // 多显示器底边跟随：鼠标碰到任意一块屏底边 6px 时自动切换屏幕
+            if (!root.dragActive && !contextMenu.visible && !root.anyPopoverOpen) {
+                var edgeScr = win32Window.screenIndexAtBottomEdge(6)
+                if (edgeScr >= 0 && edgeScr !== root.activeScreenIndex && edgeScr < Qt.application.screens.length) {
+                    root.activeScreenIndex = edgeScr
+                    root.edgeRevealed = true
+                    root.updateAutoHideState()
+                }
+            }
+
+            // 自动隐藏状态下检测鼠标是否碰到当前屏幕最底边 6px
+            if (root.autoHidden && !root.dragActive) {
+                if (win32Window.isCursorAtBottomEdge(root, 6)) {
+                    edgeHideTimer.stop()
+                    root.edgeRevealed = true
+                    root.updateAutoHideState()
+                }
+            }
+
+            if (root.autoHidden && root.shellSlideY > root.slabHeight * 0.5) {
+                win32Window.setClickThrough(root, true)
+                return
+            }
+
+            var halfExtra = root.extraWidth / 2.0
+            var leftBound = root.shellRestLeft - halfExtra - 6
+            var rightBound = root.shellRestLeft + root.restShellWidth + halfExtra + 6
+            var magTop = root.height - root.padY - root.baseTile * (1.0 + (root.maxScale - 1.0) * root.layA) * 0.96
+            var topBound = Math.min(dockShell.y, magTop) - 4
+
+            // 弹窗展开时把弹窗区域并入交互热区
+            if (root.winPopoverOpen) {
+                leftBound = Math.min(leftBound, winPopover.x - 6)
+                rightBound = Math.max(rightBound, winPopover.x + winPopover.width + 6)
+                topBound = Math.min(topBound, winPopover.y - 6)
+            }
+            if (root.dlPopoverOpen) {
+                leftBound = Math.min(leftBound, dlPopover.x - 6)
+                rightBound = Math.max(rightBound, dlPopover.x + dlPopover.width + 6)
+                topBound = Math.min(topBound, dlPopover.y - 6)
+            }
+
+            var inside = win32Window.syncDockPointerHitTest(
+                root, leftBound, topBound, rightBound, root.height + 2, contextMenu.visible || root.dragActive)
+
+            var wantAutoHide = settingsStore.dockAutoHide
+                || (dockController.foregroundFullscreen && settingsStore.fullscreenAutoHide)
+            var activeNow = inside || contextMenu.visible || root.dragActive || root.dlPopoverOpen
+
+            if (activeNow) {
+                edgeHideTimer.stop()
+            } else {
+                if (root.insideDock) {
+                    root.insideDock = false
+                    root.layTarget = 0.0
+                    root.hoveredTooltip = ""
+                    root.hoveredProcessName = ""
+                    hoverPreviewTimer.stop()
+                }
+                if (root.winPopoverOpen && !popoverCloseTimer.running) {
+                    popoverCloseTimer.start()
+                }
+                if (wantAutoHide && !root.autoHidden && !edgeHideTimer.running) {
+                    edgeHideTimer.start()
+                }
+            }
+        }
+    }
+
+    // ---- 1:1 原版排布引擎（含 grow 平滑推开/收拢 + 拖动让位 + 鱼眼放大） ----
+    function recomputeLayout() {
+        var n = dockModel.count
+        if (n === 0) {
+            restContentWidth = baseTile
+            extraWidth = 0
+            return
+        }
+
+        // 先根据每个槽位当前的 grow (0..1) 计算静止排列总宽与各槽位中心
+        var xCursor = 0.0
+        var restLefts = new Array(n)
+        var effWs = new Array(n)
+        var restCenters = new Array(n)
+
+        for (var i = 0; i < n; ++i) {
+            var sl = dockModel.get(i)
+            var baseW = sl.isItem ? baseTile : dividerWidth
+            var effW = baseW * sl.grow
+            restLefts[i] = xCursor
+            effWs[i] = effW
+            restCenters[i] = xCursor + effW / 2.0
+            xCursor += effW
+        }
+
+        restContentWidth = Math.max(baseTile, xCursor)
+        var shellLeft = (width - (restContentWidth + padX * 2)) / 2.0
+
+        var A = (dragActive || autoHidden) ? 0.0 : layA
+        var M = (A > 0.0 && settingsStore.dockMagnification) ? maxScale : 1.0
+        var xr = (smoothX > -1e4 ? smoothX : pointerX) - (shellLeft + padX)
+
+        var scales = new Array(n)
+        var rawShifts = new Array(n)
+        var cum = 0.0
+
+        for (var j = 0; j < n; ++j) {
+            var sl2 = dockModel.get(j)
+            var s = 1.0
+            if (sl2.isItem && !sl2.leaving && A > 0.0 && M > 1.0) {
+                var t = Math.abs(xr - restCenters[j]) / baseTile
+                if (t < magRange) {
+                    s = 1.0 + (M - 1.0) * A * 0.5 * (1.0 + Math.cos(Math.PI * t / magRange))
+                }
+            }
+            var ext = effWs[j] * s - effWs[j]
+            scales[j] = s
+            rawShifts[j] = cum + ext / 2.0
+            cum += ext
+        }
+
+        var E = Math.abs(cum) < 0.01 ? 0.0 : cum
+        var bestTip = ""
+        var bestTipX = width / 2
+        var bestProc = ""
+
+        for (var k = 0; k < n; ++k) {
+            var sl3 = dockModel.get(k)
+            var dx = rawShifts[k] - E / 2.0
+
+            // 固定图标拖动时的实时让位偏移
+            var dOff = 0.0
+            if (dragActive && sl3.kind === "pinned" && !dragWillRemove && dragFromIndex >= 0 && dragTargetIndex >= 0) {
+                var pi = sl3.pinnedIdx
+                if (dragFromIndex < dragTargetIndex && pi > dragFromIndex && pi <= dragTargetIndex) {
+                    dOff = -baseTile
+                } else if (dragFromIndex > dragTargetIndex && pi >= dragTargetIndex && pi < dragFromIndex) {
+                    dOff = baseTile
+                }
+            }
+
+            dockModel.setProperty(k, "curX", restLefts[k])
+            dockModel.setProperty(k, "curScale", scales[k])
+            dockModel.setProperty(k, "curShift", dx)
+            dockModel.setProperty(k, "dragOffset", dOff)
+
+            if (insideDock && sl3.isItem && !sl3.leaving && !contextMenu.visible && !dragActive) {
+                var curCenter = shellLeft + padX + restCenters[k] + dx
+                var halfW = (effWs[k] * scales[k]) / 2.0
+                if (pointerX >= curCenter - halfW && pointerX <= curCenter + halfW) {
+                    bestTip = sl3.name
+                    bestTipX = curCenter
+                    if (sl3.running && sl3.processName && sl3.processName.length > 0) {
+                        bestProc = sl3.processName
+                    }
+                }
+            }
+        }
+
+        extraWidth = E
+        hoveredTooltip = bestTip
+        if (bestTip.length > 0) {
+            tooltipCenterX = bestTipX
+        }
+        if (bestProc !== hoveredProcessName) {
+            hoveredProcessName = bestProc
+            hoveredAnchorX = bestTipX
+            if (bestProc.length > 0 && !dlPopoverOpen) {
+                popoverCloseTimer.stop()
+                hoverPreviewTimer.restart()
+            } else {
+                hoverPreviewTimer.stop()
+                if (winPopoverOpen && !winPopoverHover.hovered) {
+                    popoverCloseTimer.restart()
+                }
+            }
+        }
+        syncBlurLayer()
+    }
+
+    // ---- 统一每帧驱动（鱼眼平滑 + 增删槽位 grow 平滑收拢/长出） ----
+    FrameAnimation {
+        id: layoutAnim
+        running: root.insideDock || root.layA > 0.001 || Math.abs(root.layTarget - root.layA) > 0.001 || root.growAnimating || root.dragActive
+        onTriggered: {
+            var dt = Math.min(64, Math.max(1, frameTime * 1000))
+            var tau = root.layTarget > root.layA ? 46.0 : 88.0
+            root.layA += (root.layTarget - root.layA) * (1.0 - Math.exp(-dt / tau))
+            if (Math.abs(root.layTarget - root.layA) < 0.0018) {
+                root.layA = root.layTarget
+            }
+
+            if (root.insideDock && root.layA > 0.0 && root.smoothX > -1e4 && Math.abs(root.pointerX - root.smoothX) > 0.12) {
+                root.smoothX += (root.pointerX - root.smoothX) * (1.0 - Math.exp(-dt / 14.0))
+            } else if (root.insideDock) {
+                root.smoothX = root.pointerX
+            }
+
+            // 步进增删槽位 grow (tau = 72ms)，平滑推开/收拢左右图标
+            if (root.growAnimating) {
+                var stillGrowing = false
+                var growFactor = 1.0 - Math.exp(-dt / 72.0)
+                for (var i = dockModel.count - 1; i >= 0; --i) {
+                    var sl = dockModel.get(i)
+                    var g = sl.grow
+                    var tg = sl.targetGrow
+                    if (Math.abs(tg - g) > 0.005) {
+                        g += (tg - g) * growFactor
+                        if (Math.abs(tg - g) <= 0.005) {
+                            g = tg
+                        } else {
+                            stillGrowing = true
+                        }
+                        dockModel.setProperty(i, "grow", g)
+                    }
+                    if (sl.leaving && g <= 0.02) {
+                        dockModel.remove(i)
+                    }
+                }
+                root.growAnimating = stillGrowing
+            }
+
+            root.recomputeLayout()
+        }
+    }
+
+    // ---- 悬停气泡（Tooltip） ----
+    Rectangle {
+        id: tooltipPill
+        readonly property real maxTipW: Math.min(360, root.width - 16)
+        visible: !root.autoHidden && !root.dragActive && !root.anyPopoverOpen
+                 && (root.statusBanner.length > 0 || (root.insideDock && root.hoveredTooltip.length > 0 && !contextMenu.visible))
+        x: Math.max(8, Math.min(root.width - width - 8, root.statusBanner.length > 0 ? (root.width - width) / 2 : root.tooltipCenterX - width / 2))
+        y: dockShell.y - height - Math.round(root.baseTile * (root.maxScale - 1.0) * root.layA + 12)
+        height: 26
+        width: Math.min(maxTipW, tipText.implicitWidth + 24)
+        radius: 9
+        color: root.isDark ? Qt.rgba(34 / 255, 34 / 255, 38 / 255, 0.90) : Qt.rgba(246 / 255, 246 / 255, 248 / 255, 0.94)
+        border.width: 1
+        border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10)
+
+        Text {
+            id: tipText
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            text: root.statusBanner.length > 0 ? root.statusBanner : root.hoveredTooltip
+            color: root.isDark ? Qt.rgba(1, 1, 1, 0.94) : Qt.rgba(0, 0, 0, 0.86)
+            font.pixelSize: 13
+            font.weight: Font.Normal
+            horizontalAlignment: Text.AlignHCenter
+            maximumLineCount: 1
+            elide: Text.ElideRight
+        }
+    }
+
+    // ---- 顶层静止鼠标追踪层 ----
+    Item {
+        id: stableHoverZone
+        z: 100
+        anchors.fill: parent
+
+        HoverHandler {
+            blocking: false
+            onHoveredChanged: {
+                if (!hovered && !root.dragActive) {
+                    root.insideDock = false
+                    root.layTarget = 0.0
+                    root.hoveredTooltip = ""
+                }
+            }
+            onPointChanged: {
+                if (root.autoHidden || root.dragActive) {
+                    return
+                }
+                var px = point.position.x
+                var py = point.position.y
+                var halfExtra = root.extraWidth / 2.0
+                var leftBound = root.shellRestLeft - halfExtra - 4
+                var rightBound = root.shellRestLeft + root.restShellWidth + halfExtra + 4
+                var magTop = root.height - root.padY - root.baseTile * (1.0 + (root.maxScale - 1.0) * root.layA) * 0.95
+                var topBound = Math.min(dockShell.y, magTop)
+
+                if (px >= leftBound && px <= rightBound && py >= topBound) {
+                    if (!root.insideDock) {
+                        root.smoothX = px
+                    }
+                    root.insideDock = true
+                    root.pointerX = px
+                    root.layTarget = 1.0
+                } else {
+                    root.insideDock = false
+                    root.layTarget = 0.0
+                    root.hoveredTooltip = ""
+                }
+            }
+        }
+    }
+
+    // ---- Dock 外壳 ----
+    Item {
+        id: dockShell
+        x: root.shellRestLeft
+        y: root.height - root.slabHeight + root.shellSlideY
+        width: root.restShellWidth
+        height: root.slabHeight
+
+        // Tahoe 液态玻璃底板
+        Rectangle {
+            id: dockSlab
+            x: -root.extraWidth / 2.0
+            y: 0
+            width: parent.width + root.extraWidth
+            height: parent.height
+            radius: Math.round(root.baseTile * 0.35)
+            color: root.isDark ? Qt.rgba(28 / 255, 28 / 255, 32 / 255, 0.56) : Qt.rgba(250 / 255, 250 / 255, 252 / 255, 0.52)
+            border.width: root.externalDropHovered ? 2 : 1
+            border.color: root.externalDropHovered
+                          ? "#0A84FF"
+                          : (root.isDark ? Qt.rgba(0, 0, 0, 0.45) : Qt.rgba(0, 0, 0, 0.16))
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: parent.radius - 1
+                border.width: 1
+                border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(1, 1, 1, 0.55)
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.38) }
+                    GradientStop { position: 0.22; color: root.isDark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(1, 1, 1, 0.12) }
+                    GradientStop { position: 0.48; color: "transparent" }
+                    GradientStop { position: 0.76; color: "transparent" }
+                    GradientStop { position: 1.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.22) }
+                }
+            }
+
+            Rectangle {
+                anchors.top: parent.top
+                anchors.topMargin: 1
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: parent.radius * 0.75
+                anchors.rightMargin: parent.radius * 0.75
+                height: 1
+                color: root.isDark ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.70)
+            }
+        }
+
+        // 支持从桌面/资源管理器直接拖入 .exe / .lnk 快捷方式 / 文件夹固定到程序坞
+        DropArea {
+            anchors.fill: dockSlab
+            onEntered: function(drag) {
+                if (drag.hasUrls) {
+                    drag.accept(Qt.CopyAction)
+                    root.externalDropHovered = true
+                    root.showBanner("松手固定到程序坞")
+                }
+            }
+            onExited: {
+                root.externalDropHovered = false
+            }
+            onDropped: function(drop) {
+                root.externalDropHovered = false
+                if (!drop.hasUrls) {
+                    return
+                }
+                var addedNames = []
+                for (var i = 0; i < drop.urls.length; ++i) {
+                    var name = dockController.pinDroppedPath(String(drop.urls[i]))
+                    if (name && name.length > 0) {
+                        addedNames.push(name)
+                    }
+                }
+                if (addedNames.length > 0) {
+                    root.showBanner("已固定 " + addedNames.join("、"))
+                }
+            }
+        }
+
+        // 所有槽位（持久化 delegate，零重建抖动）
+        Repeater {
+            model: dockModel
+            delegate: Item {
+                id: slotItem
+                readonly property bool beingDragged: root.dragActive && model.kind === "pinned" && model.pinnedIdx === root.dragFromIndex
+                property real bounceOffset: 0
+                property real smoothDragOffset: model.dragOffset
+
+                Behavior on smoothDragOffset {
+                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                }
+
+                x: root.padX + model.curX
+                y: root.padY
+                width: (model.isItem ? root.baseTile : root.dividerWidth) * model.grow
+                height: root.baseTile
+
+                transform: Translate { x: model.curShift + slotItem.smoothDragOffset }
+
+                // 分隔线
+                Rectangle {
+                    visible: !model.isItem
+                    x: (parent.width - 1) / 2
+                    y: root.baseTile * 0.045
+                    width: 1
+                    height: root.baseTile * 0.91
+                    opacity: model.grow
+                    color: root.isDark ? Qt.rgba(1, 1, 1, 0.30) : Qt.rgba(0, 0, 0, 0.32)
+                }
+
+                // 图标刚体缩放容器
+                Item {
+                    id: scaleRig
+                    visible: model.isItem
+                    x: (parent.width - root.baseTile) / 2
+                    y: slotItem.bounceOffset
+                    width: root.baseTile
+                    height: root.baseTile
+                    transformOrigin: Item.Bottom
+                    scale: model.curScale * model.grow
+                    opacity: slotItem.beingDragged ? 0.0 : model.grow
+
+                    Item {
+                        id: iconWrap
+                        readonly property bool hasMinThumb: model.kind === "minimized" && model.thumbUrl && model.thumbUrl.length > 0
+                        x: root.baseTile * 0.10
+                        y: root.baseTile * 0.10
+                        width: root.baseTile * 0.80
+                        height: root.baseTile * 0.80
+                        opacity: tileMouse.pressed && !root.dragActive ? 0.58 : 1.0
+
+                        // 1. 最小化窗口真实截图缩略图 + 右下角应用小图标角标（1:1 原版 .dock-min-tile）
+                        Item {
+                            visible: iconWrap.hasMinThumb
+                            anchors.fill: parent
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: minThumbImg.paintedWidth + 2
+                                height: minThumbImg.paintedHeight + 2
+                                radius: Math.max(4, root.baseTile * 0.075)
+                                color: Qt.rgba(0.15, 0.15, 0.18, 0.45)
+                                border.width: 1
+                                border.color: Qt.rgba(1, 1, 1, 0.22)
+                            }
+
+                            Image {
+                                id: minThumbImg
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                source: iconWrap.hasMinThumb ? model.thumbUrl : ""
+                                sourceSize.width: 256
+                                sourceSize.height: 256
+                                smooth: true
+                                mipmap: true
+                                fillMode: Image.PreserveAspectFit
+                            }
+
+                            Image {
+                                width: parent.width * 0.42
+                                height: parent.height * 0.42
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.rightMargin: -2
+                                anchors.bottomMargin: -2
+                                source: model.iconUrl
+                                sourceSize.width: 128
+                                sourceSize.height: 128
+                                smooth: true
+                                mipmap: true
+                                fillMode: Image.PreserveAspectFit
+                            }
+                        }
+
+                        // 2. 常规应用图标（含原版 .jail 浅色圆角白底磁贴）
+                        Item {
+                            visible: !iconWrap.hasMinThumb
+                            anchors.fill: parent
+
+                            Rectangle {
+                                visible: model.useJail
+                                anchors.fill: parent
+                                radius: width * 0.225
+                                antialiasing: true
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: "#ffffff" }
+                                    GradientStop { position: 1.0; color: "#f1f1f3" }
+                                }
+                            }
+
+                            Image {
+                                readonly property real innerSize: model.useJail ? (parent.width * 0.68) : parent.width
+                                x: (parent.width - innerSize) / 2.0
+                                y: (parent.height - innerSize) / 2.0
+                                width: innerSize
+                                height: innerSize
+                                source: model.iconUrl
+                                sourceSize.width: 256
+                                sourceSize.height: 256
+                                smooth: true
+                                mipmap: true
+                                fillMode: Image.PreserveAspectFit
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        id: tileMouse
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        cursorShape: root.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+                        property real pressWinX: 0
+                        property real pressWinY: 0
+                        property bool movedBeyondThreshold: false
+
+                        onPressed: function(mouse) {
+                            movedBeyondThreshold = false
+                            if (mouse.button === Qt.LeftButton && model.kind === "pinned") {
+                                var p = tileMouse.mapToItem(root.contentItem, mouse.x, mouse.y)
+                                pressWinX = p.x
+                                pressWinY = p.y
+                            }
+                        }
+
+                        onPositionChanged: function(mouse) {
+                            if (!(mouse.buttons & Qt.LeftButton) || model.kind !== "pinned") {
+                                return
+                            }
+                            var p = tileMouse.mapToItem(root.contentItem, mouse.x, mouse.y)
+                            if (!root.dragActive) {
+                                var dist = Math.hypot(p.x - pressWinX, p.y - pressWinY)
+                                if (dist > 8) {
+                                    movedBeyondThreshold = true
+                                    root.dragActive = true
+                                    root.dragFromIndex = model.pinnedIdx
+                                    root.dragTargetIndex = model.pinnedIdx
+                                    root.dragItemId = model.itemId
+                                    root.dragItemIcon = model.iconUrl
+                                    root.dragItemJail = model.useJail
+                                    root.layTarget = 0.0
+                                    root.hoveredTooltip = ""
+                                }
+                            }
+                            if (root.dragActive) {
+                                root.dragGhostX = p.x
+                                root.dragGhostY = p.y
+                                var liftDist = (dockShell.y + root.padY + root.baseTile / 2) - p.y
+                                root.dragWillRemove = liftDist > root.baseTile * 1.45
+
+                                var relX = p.x - (root.shellRestLeft + root.padX)
+                                var pinnedTotal = dockController.pinnedItems.length
+                                var idx = Math.floor(relX / root.baseTile)
+                                root.dragTargetIndex = Math.max(0, Math.min(pinnedTotal - 1, idx))
+                                root.recomputeLayout()
+                            }
+                        }
+
+                        onReleased: function(mouse) {
+                            if (root.dragActive) {
+                                var fromIdx = root.dragFromIndex
+                                var toIdx = root.dragTargetIndex
+                                var removeIt = root.dragWillRemove
+                                var removeId = root.dragItemId
+                                var gx = root.dragGhostX
+                                var gy = root.dragGhostY
+
+                                root.dragActive = false
+                                root.dragFromIndex = -1
+                                root.dragTargetIndex = -1
+                                root.dragWillRemove = false
+
+                                if (removeIt && removeId.length > 0) {
+                                    poofEffect.trigger(gx, gy)
+                                    dockController.unpinApp(removeId)
+                                } else if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+                                    dockController.reorderPinnedApp(fromIdx, toIdx)
+                                }
+                                root.recomputeLayout()
+                                return
+                            }
+
+                            if (movedBeyondThreshold) {
+                                return
+                            }
+
+                            if (mouse.button === Qt.LeftButton) {
+                                root.winPopoverOpen = false
+                                if (model.kind === "pinned") {
+                                    root.dlPopoverOpen = false
+                                    if (!model.running && !model.isVirtual) {
+                                        bounceAnim.restart()
+                                    }
+                                    dockController.activatePinned(model.itemId, model.target, model.hwnd)
+                                } else if (model.kind === "running" || model.kind === "minimized") {
+                                    root.dlPopoverOpen = false
+                                    dockController.activateWindow(model.hwnd)
+                                } else if (model.kind === "downloads") {
+                                    var dlCenter = slotItem.mapToItem(root.contentItem, slotItem.width / 2, 0).x
+                                    root.openDownloadsPopover(dlCenter)
+                                } else if (model.kind === "trash") {
+                                    root.dlPopoverOpen = false
+                                    dockController.openRecycleBin()
+                                }
+                            } else if (mouse.button === Qt.RightButton) {
+                                var pos = slotItem.mapToItem(root.contentItem, mouse.x, mouse.y)
+                                root.ctxItem = {
+                                    kind: model.kind,
+                                    id: model.itemId,
+                                    name: model.name,
+                                    target: model.target,
+                                    processName: model.processName,
+                                    exePath: model.exePath,
+                                    hwnd: model.hwnd,
+                                    isVirtual: model.isVirtual
+                                }
+                                contextMenu.popup(pos.x, pos.y)
+                            }
+                        }
+                    }
+                }
+
+                // 底部运行状态小圆点
+                Rectangle {
+                    visible: model.isItem && model.running && !slotItem.beingDragged && !model.leaving
+                    width: Math.max(4, Math.round(root.baseTile * 0.085))
+                    height: width
+                    radius: width / 2
+                    x: (parent.width - width) / 2
+                    y: root.baseTile + Math.round(root.baseTile * 0.02)
+                    opacity: model.grow
+                    color: root.isDark ? Qt.rgba(1, 1, 1, 0.82) : Qt.rgba(0, 0, 0, 0.78)
+                }
+
+                SequentialAnimation {
+                    id: bounceAnim
+                    loops: 2
+                    NumberAnimation { target: slotItem; property: "bounceOffset"; to: -Math.round(root.baseTile * 0.34); duration: 165; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: slotItem; property: "bounceOffset"; to: 0; duration: 165; easing.type: Easing.InQuad }
+                }
+            }
+        }
+    }
+
+    // ---- 悬停窗口预览卡片面板（winPopover） ----
+    Rectangle {
+        id: winPopover
+        z: 140
+        visible: root.winPopoverOpen && root.winPopoverItems.length > 0 && !root.autoHidden
+        width: Math.min(root.width - 16, winCardsRow.implicitWidth + 24)
+        height: 162
+        x: Math.max(8, Math.min(root.width - width - 8, root.winPopoverAnchorX - width / 2))
+        y: dockShell.y - height - Math.round(root.baseTile * (root.maxScale - 1.0) + 14)
+        radius: 14
+        color: root.isDark ? Qt.rgba(30 / 255, 30 / 255, 34 / 255, 0.92) : Qt.rgba(248 / 255, 248 / 255, 250 / 255, 0.95)
+        border.width: 1
+        border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+
+        HoverHandler {
+            id: winPopoverHover
+            onHoveredChanged: {
+                if (hovered) {
+                    popoverCloseTimer.stop()
+                } else if (!root.insideDock) {
+                    popoverCloseTimer.restart()
+                }
+            }
+        }
+
+        Flickable {
+            anchors.fill: parent
+            anchors.margins: 12
+            contentWidth: winCardsRow.implicitWidth
+            contentHeight: height
+            clip: true
+
+            Row {
+                id: winCardsRow
+                spacing: 10
+
+                Repeater {
+                    model: root.winPopoverItems
+                    delegate: Rectangle {
+                        id: winCard
+                        width: 186
+                        height: 138
+                        radius: 10
+                        color: cardMouse.containsMouse
+                               ? (root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.08))
+                               : (root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04))
+                        border.width: 1
+                        border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)
+
+                        MouseArea {
+                            id: cardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.winPopoverOpen = false
+                                dockController.activateWindow(modelData.hwnd)
+                            }
+                        }
+
+                        // 顶部标题与关闭按钮
+                        RowLayout {
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.margins: 6
+                            height: 20
+                            spacing: 6
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.title
+                                color: root.isDark ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(0, 0, 0, 0.86)
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                            }
+
+                            Rectangle {
+                                width: 16
+                                height: 16
+                                radius: 8
+                                color: closeWinMouse.containsMouse ? "#FF453A" : Qt.rgba(1, 1, 1, 0.16)
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "×"
+                                    color: "#FFFFFF"
+                                    font.pixelSize: 11
+                                }
+                                MouseArea {
+                                    id: closeWinMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        dockController.closeWindow(modelData.hwnd)
+                                        root.winPopoverOpen = false
+                                    }
+                                }
+                            }
+                        }
+
+                        // 窗口实时缩略图
+                        Image {
+                            anchors.top: parent.top
+                            anchors.topMargin: 28
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 6
+                            source: "image://winthumb/" + modelData.hwnd + "?v=" + root.thumbRefreshSeq
+                            sourceSize.width: 320
+                            sourceSize.height: 220
+                            asynchronous: true
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- 真 macOS 扇形（Fan）下载堆栈展开 ----
+    Item {
+        id: dlPopover
+        z: 145
+        visible: root.dlPopoverOpen && !root.autoHidden
+        readonly property int itemCount: root.dlStackItems.length
+        readonly property real stepY: 46
+        // 锚定在下载图标正上方，文件名气泡朝左侧展开（避免裁出屏幕右边缘）
+        width: 280
+        height: (itemCount + 1) * stepY + 24
+        x: Math.max(8, Math.min(root.width - width - 8, root.dlPopoverAnchorX - width + 32))
+        y: Math.max(8, dockShell.y - height - 8)
+
+        // 每个文件沿微弯弧线从下载图标弹射展开
+        Repeater {
+            model: root.dlStackItems
+            delegate: Item {
+                id: fanRow
+                readonly property int revIdx: index // 0 = 最靠近底部 Dock 的最新文件
+                readonly property real p: root.dlFanProgress
+                readonly property real arcOffsetX: -Math.pow(revIdx, 1.45) * 4.5 * p
+                readonly property real targetY: dlPopover.height - (revIdx + 1) * dlPopover.stepY - 4
+                readonly property real startY: dlPopover.height + 10
+
+                width: dlPopover.width
+                height: 44
+                x: arcOffsetX
+                y: startY + (targetY - startY) * p
+                opacity: Math.max(0.0, Math.min(1.0, p * 1.35))
+                scale: 0.45 + 0.55 * p
+                transformOrigin: Item.Right
+
+                // 左侧独立圆角毛玻璃文件名气泡
+                Rectangle {
+                    id: nameBubble
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: fanIconBox.left
+                    anchors.rightMargin: 10
+                    width: Math.min(204, fanNameTxt.implicitWidth + 20)
+                    height: 26
+                    radius: 13
+                    color: fanRowMouse.containsMouse
+                           ? (root.isDark ? "#0A84FF" : "#007AFF")
+                           : (root.isDark ? Qt.rgba(30 / 255, 30 / 255, 34 / 255, 0.88) : Qt.rgba(248 / 255, 248 / 255, 250 / 255, 0.94))
+                    border.width: 1
+                    border.color: fanRowMouse.containsMouse
+                                  ? "transparent"
+                                  : (root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10))
+
+                    Text {
+                        id: fanNameTxt
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        text: modelData.name
+                        color: fanRowMouse.containsMouse
+                               ? "#FFFFFF"
+                               : (root.isDark ? Qt.rgba(1, 1, 1, 0.94) : Qt.rgba(0, 0, 0, 0.86))
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        elide: Text.ElideMiddle
+                        maximumLineCount: 1
+                    }
+                }
+
+                // 右侧略微倾斜的扇形文件大图标（开启 4x MSAA 抗锯齿，彻底消除旋转锯齿）
+                Item {
+                    id: fanIconBox
+                    width: 42
+                    height: 42
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    rotation: -revIdx * 2.4 * fanRow.p
+                    antialiasing: true
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.samples: 4
+
+                    Image {
+                        anchors.fill: parent
+                        source: modelData.iconUrl
+                        sourceSize.width: 128
+                        sourceSize.height: 128
+                        asynchronous: true
+                        antialiasing: true
+                        smooth: true
+                        mipmap: true
+                        fillMode: Image.PreserveAspectFit
+                    }
+                }
+
+                MouseArea {
+                    id: fanRowMouse
+                    x: nameBubble.x
+                    y: 0
+                    width: (fanIconBox.x + fanIconBox.width) - nameBubble.x
+                    height: parent.height
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: function(mouse) {
+                        root.closeDownloadsFan()
+                        if (mouse.button === Qt.LeftButton) {
+                            dockController.openPath(modelData.path)
+                        } else if (mouse.button === Qt.RightButton) {
+                            dockController.revealInExplorer(modelData.path)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 扇形最顶端：「在资源管理器中打开 ↗」胶囊
+        Item {
+            readonly property real p: root.dlFanProgress
+            readonly property int topIdx: dlPopover.itemCount
+            readonly property real targetY: dlPopover.height - (topIdx + 1) * dlPopover.stepY + 4
+            readonly property real startY: dlPopover.height + 10
+
+            width: dlPopover.width
+            height: 36
+            x: -Math.pow(topIdx, 1.45) * 4.5 * p
+            y: startY + (targetY - startY) * p
+            opacity: Math.max(0.0, Math.min(1.0, p * 1.25))
+            scale: 0.5 + 0.5 * p
+            transformOrigin: Item.Right
+
+            Rectangle {
+                id: openMorePill
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: 10
+                width: openMoreTxt.implicitWidth + 24
+                height: 28
+                radius: 14
+                color: openMoreMouse.containsMouse
+                       ? (root.isDark ? "#0A84FF" : "#007AFF")
+                       : (root.isDark ? Qt.rgba(30 / 255, 30 / 255, 34 / 255, 0.88) : Qt.rgba(248 / 255, 248 / 255, 250 / 255, 0.94))
+                border.width: 1
+                border.color: openMoreMouse.containsMouse
+                              ? "transparent"
+                              : (root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10))
+
+                Text {
+                    id: openMoreTxt
+                    anchors.centerIn: parent
+                    text: "在资源管理器中打开 ↗"
+                    color: openMoreMouse.containsMouse
+                           ? "#FFFFFF"
+                           : (root.isDark ? Qt.rgba(1, 1, 1, 0.90) : Qt.rgba(0, 0, 0, 0.84))
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+
+                MouseArea {
+                    id: openMoreMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.closeDownloadsFan()
+                        dockController.openDownloads()
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- 拖动中的悬浮图标（Drag Ghost） ----
+    Item {
+        id: dragGhost
+        z: 150
+        visible: root.dragActive
+        width: root.baseTile * 0.92
+        height: root.baseTile * 0.92
+        x: root.dragGhostX - width / 2
+        y: root.dragGhostY - height / 2
+        opacity: root.dragWillRemove ? 0.65 : 0.95
+        scale: root.dragWillRemove ? 0.88 : 1.08
+
+        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 120 } }
+
+        Rectangle {
+            visible: root.dragItemJail
+            anchors.fill: parent
+            radius: width * 0.225
+            antialiasing: true
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#ffffff" }
+                GradientStop { position: 1.0; color: "#f1f1f3" }
+            }
+        }
+
+        Image {
+            readonly property real innerSize: root.dragItemJail ? (parent.width * 0.68) : parent.width
+            x: (parent.width - innerSize) / 2
+            y: (parent.height - innerSize) / 2
+            width: innerSize
+            height: innerSize
+            source: root.dragItemIcon
+            sourceSize.width: 256
+            sourceSize.height: 256
+            smooth: true
+            mipmap: true
+            fillMode: Image.PreserveAspectFit
+        }
+
+        // 拖出程序坞提示标签
+        Rectangle {
+            visible: root.dragWillRemove
+            anchors.bottom: parent.top
+            anchors.bottomMargin: 6
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: removeHintTxt.implicitWidth + 16
+            height: 22
+            radius: 7
+            color: Qt.rgba(0.14, 0.14, 0.16, 0.92)
+            border.width: 1
+            border.color: Qt.rgba(1, 1, 1, 0.18)
+            Text {
+                id: removeHintTxt
+                anchors.centerIn: parent
+                text: "移除"
+                color: "#FFFFFF"
+                font.pixelSize: 11
+            }
+        }
+    }
+
+    // ---- macOS 拖出移出「噗」云雾消散动画（Poof） ----
+    Item {
+        id: poofEffect
+        z: 160
+        visible: false
+        width: 72
+        height: 72
+        property real progress: 0
+
+        function trigger(cx, cy) {
+            x = cx - width / 2
+            y = cy - height / 2
+            visible = true
+            progress = 0
+            poofAnim.restart()
+        }
+
+        NumberAnimation {
+            id: poofAnim
+            target: poofEffect
+            property: "progress"
+            from: 0
+            to: 1
+            duration: 420
+            easing.type: Easing.OutCubic
+            onFinished: poofEffect.visible = false
+        }
+
+        Repeater {
+            model: 6
+            delegate: Rectangle {
+                readonly property real angle: (index * Math.PI * 2) / 6
+                readonly property real dist: poofEffect.progress * 26
+                width: 22 * (1.0 - poofEffect.progress * 0.45)
+                height: width
+                radius: width / 2
+                x: poofEffect.width / 2 + Math.cos(angle) * dist - width / 2
+                y: poofEffect.height / 2 + Math.sin(angle) * dist - height / 2
+                color: Qt.rgba(0.95, 0.96, 0.98, Math.max(0, (1.0 - poofEffect.progress) * 0.85))
+            }
+        }
+    }
+
+    // ---- Mac 风格右键菜单项组件（1:1 原版配色：深浅色文字 + 圆角蓝色高亮） ----
+    component DockMenuItem: MenuItem {
+        id: dmi
+        implicitWidth: 184
+        implicitHeight: visible ? 28 : 0
+        padding: 0
+        leftPadding: 10
+        rightPadding: 10
+
+        contentItem: Text {
+            text: dmi.text
+            font.pixelSize: 13
+            font.weight: Font.Normal
+            color: dmi.highlighted
+                   ? "#FFFFFF"
+                   : (root.isDark ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(0, 0, 0, 0.86))
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+
+        background: Rectangle {
+            radius: 6
+            color: dmi.highlighted ? "#0A64D8" : "transparent"
+        }
+    }
+
+    // ---- Mac 风格右键菜单 ----
+    Menu {
+        id: contextMenu
+        padding: 5
+
+        background: Rectangle {
+            implicitWidth: 196
+            radius: 11
+            color: root.isDark ? Qt.rgba(40 / 255, 40 / 255, 44 / 255, 0.95) : Qt.rgba(246 / 255, 246 / 255, 248 / 255, 0.96)
+            border.width: 1
+            border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)
+        }
+
+        DockMenuItem {
+            text: root.ctxItem && root.ctxItem.hwnd > 0 ? "切换到窗口" : "打开"
+            visible: root.ctxItem && (root.ctxItem.kind === "pinned" || root.ctxItem.kind === "running" || root.ctxItem.kind === "minimized")
+            onTriggered: {
+                if (root.ctxItem.kind === "pinned") {
+                    dockController.activatePinned(root.ctxItem.id, root.ctxItem.target, root.ctxItem.hwnd)
+                } else {
+                    dockController.activateWindow(root.ctxItem.hwnd)
+                }
+            }
+        }
+
+        DockMenuItem {
+            text: "新建窗口"
+            visible: root.ctxItem && root.ctxItem.kind === "pinned" && !root.ctxItem.isVirtual
+            onTriggered: dockController.launchNewWindow(root.ctxItem.target)
+        }
+
+        DockMenuItem {
+            text: "固定在程序坞中"
+            visible: root.ctxItem && root.ctxItem.kind === "running"
+            onTriggered: dockController.pinRunningApp(root.ctxItem.name, root.ctxItem.processName, root.ctxItem.exePath)
+        }
+
+        DockMenuItem {
+            text: "从程序坞中移出"
+            visible: root.ctxItem && root.ctxItem.kind === "pinned"
+            onTriggered: dockController.unpinApp(root.ctxItem.id)
+        }
+
+        DockMenuItem {
+            text: "最小化窗口"
+            visible: root.ctxItem && root.ctxItem.hwnd > 0 && root.ctxItem.kind !== "minimized"
+            onTriggered: dockController.minimizeWindow(root.ctxItem.hwnd)
+        }
+
+        DockMenuItem {
+            text: "关闭窗口"
+            visible: root.ctxItem && root.ctxItem.hwnd > 0
+            onTriggered: dockController.closeWindow(root.ctxItem.hwnd)
+        }
+
+        DockMenuItem {
+            text: "清空废纸篓"
+            visible: root.ctxItem && root.ctxItem.kind === "trash" && dockController.recycleCount > 0
+            onTriggered: dockController.emptyRecycleBin()
+        }
+
+        MenuSeparator {
+            padding: 4
+            contentItem: Rectangle {
+                implicitHeight: 1
+                color: root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.10)
+            }
+        }
+
+        DockMenuItem {
+            text: settingsStore.dockAutoHide ? "关闭自动隐藏" : "开启自动隐藏"
+            onTriggered: dockController.toggleAutoHide()
+        }
+
+        DockMenuItem {
+            text: settingsStore.hideWindowsTaskbar ? "显示系统任务栏" : "隐藏系统任务栏"
+            onTriggered: dockController.toggleHideTaskbar()
+        }
+
+        DockMenuItem {
+            text: root.isDark ? "切换到浅色外观" : "切换到深色外观"
+            onTriggered: dockController.toggleTheme()
+        }
+
+        DockMenuItem {
+            text: "恢复默认固定应用"
+            onTriggered: dockController.resetDefaultPinnedApps()
+        }
+
+        DockMenuItem {
+            text: "退出 MacGlass Qt6"
+            onTriggered: root.requestAnimatedQuit()
+        }
+    }
+}
