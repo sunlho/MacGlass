@@ -88,6 +88,10 @@ void SettingsStore::load()
             if (s.contains("themeMode") && s["themeMode"].is_string()) {
                 m_themeMode = QString::fromStdString(s["themeMode"].get<std::string>());
             }
+            if (s.contains("glassStyle") && s["glassStyle"].is_string()) {
+                const QString gs = QString::fromStdString(s["glassStyle"].get<std::string>());
+                m_glassStyle = (gs == QLatin1String("classic")) ? QStringLiteral("classic") : QStringLiteral("tahoe");
+            }
         }
 
         if (doc.contains("pinnedApps") && doc["pinnedApps"].is_array() && !doc["pinnedApps"].empty()) {
@@ -122,15 +126,18 @@ bool SettingsStore::save() const
 
     // 先读取原文件，保留 Electron 版其余字段，只更新 Qt 修改的字段
     nlohmann::json doc = nlohmann::json::object();
-    QFile existing(path);
-    if (existing.exists() && existing.open(QIODevice::ReadOnly)) {
-        const QByteArray raw = existing.readAll();
-        try {
-            auto parsed = nlohmann::json::parse(raw.constData(), raw.constData() + raw.size());
-            if (parsed.is_object()) {
-                doc = std::move(parsed);
+    {
+        QFile existing(path);
+        if (existing.exists() && existing.open(QIODevice::ReadOnly)) {
+            const QByteArray raw = existing.readAll();
+            existing.close();
+            try {
+                auto parsed = nlohmann::json::parse(raw.constData(), raw.constData() + raw.size());
+                if (parsed.is_object()) {
+                    doc = std::move(parsed);
+                }
+            } catch (...) {
             }
-        } catch (...) {
         }
     }
 
@@ -146,6 +153,7 @@ bool SettingsStore::save() const
     doc["settings"]["maximizeCoversMenubar"] = m_maximizeCoversMenubar;
     doc["settings"]["hideWindowsTaskbar"] = m_hideWindowsTaskbar;
     doc["settings"]["themeMode"] = m_themeMode.toStdString();
+    doc["settings"]["glassStyle"] = m_glassStyle.toStdString();
 
     nlohmann::json pinned = nlohmann::json::array();
     for (const auto& app : m_pinnedApps) {
@@ -257,6 +265,17 @@ void SettingsStore::setThemeMode(const QString& mode)
         return;
     }
     m_themeMode = mode;
+    save();
+    emit settingsChanged();
+}
+
+void SettingsStore::setGlassStyle(const QString& style)
+{
+    const QString normalized = (style == QLatin1String("classic")) ? QStringLiteral("classic") : QStringLiteral("tahoe");
+    if (m_glassStyle == normalized) {
+        return;
+    }
+    m_glassStyle = normalized;
     save();
     emit settingsChanged();
 }

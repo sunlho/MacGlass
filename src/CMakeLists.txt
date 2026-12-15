@@ -44,6 +44,11 @@ qt_add_qml_module(MacGlass
         qml/DockWindow.qml
         qml/DynamicIsland.qml
         qml/MenuBarWindow.qml
+        qml/components/GlassSurface.qml
+        qml/components/GlassCard.qml
+        qml/components/GlassButton.qml
+        qml/components/GlassMenu.qml
+        qml/components/GlassMenuItem.qml
 )
 
 target_include_directories(MacGlass PRIVATE

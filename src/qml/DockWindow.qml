@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "components"
 import QtQuick.Layouts
 
 Window {
@@ -380,7 +381,10 @@ Window {
 
     Connections {
         target: settingsStore
-        function onSettingsChanged() { root.updateAutoHideState() }
+        function onSettingsChanged() {
+            root.updateAutoHideState()
+            root.syncBlurLayer()
+        }
     }
 
     Connections {
@@ -401,9 +405,9 @@ Window {
         }
     }
 
-    // ---- 模糊底板同步 ----
+    // ---- 模糊底板同步（经典毛玻璃开启 DWM 高斯模糊；Tahoe 液态玻璃整块清澈通透，不垫中间高斯模糊块） ----
     function syncBlurLayer() {
-        if (!launchEnableBlur || isExiting) {
+        if (!launchEnableBlur || isExiting || settingsStore.glassStyle !== "classic") {
             dockBlur.hide()
             return
         }
@@ -967,44 +971,28 @@ Window {
         width: root.restShellWidth
         height: root.slabHeight
 
-        // Tahoe 液态玻璃底板
-        Rectangle {
+        // 公共液态玻璃底板（支持 Tahoe 液态透明玻璃 / Classic 经典毛玻璃实时切换）
+        GlassSurface {
             id: dockSlab
             x: -root.extraWidth / 2.0
             y: 0
             width: parent.width + root.extraWidth
             height: parent.height
+            variant: "dock"
+            isDark: root.isDark
+            glassStyle: settingsStore.glassStyle
             radius: Math.round(root.baseTile * 0.35)
-            color: root.isDark ? Qt.rgba(28 / 255, 28 / 255, 32 / 255, 0.56) : Qt.rgba(250 / 255, 250 / 255, 252 / 255, 0.52)
-            border.width: root.externalDropHovered ? 2 : 1
-            border.color: root.externalDropHovered
-                          ? "#0A84FF"
-                          : (root.isDark ? Qt.rgba(0, 0, 0, 0.45) : Qt.rgba(0, 0, 0, 0.16))
+            showShadow: false
 
+            // 外部文件拖入高亮描边
             Rectangle {
+                visible: root.externalDropHovered
                 anchors.fill: parent
-                anchors.margins: 1
-                radius: parent.radius - 1
-                border.width: 1
-                border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(1, 1, 1, 0.55)
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.38) }
-                    GradientStop { position: 0.22; color: root.isDark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(1, 1, 1, 0.12) }
-                    GradientStop { position: 0.48; color: "transparent" }
-                    GradientStop { position: 0.76; color: "transparent" }
-                    GradientStop { position: 1.0; color: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.22) }
-                }
-            }
-
-            Rectangle {
-                anchors.top: parent.top
-                anchors.topMargin: 1
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: parent.radius * 0.75
-                anchors.rightMargin: parent.radius * 0.75
-                height: 1
-                color: root.isDark ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.70)
+                radius: dockSlab.radius
+                color: "transparent"
+                border.width: 2
+                border.color: "#0A84FF"
+                antialiasing: true
             }
         }
 
@@ -1749,17 +1737,19 @@ Window {
         }
     }
 
-    // ---- Mac 风格右键菜单 ----
+    // ---- Mac 风格右键菜单（复用液态玻璃公共组件 GlassSurface） ----
     Menu {
         id: contextMenu
         padding: 5
+        onAboutToShow: currentIndex = -1
+        onClosed: currentIndex = -1
 
-        background: Rectangle {
-            implicitWidth: 196
+        background: GlassSurface {
+            implicitWidth: 204
+            variant: "popover"
+            isDark: root.isDark
+            glassStyle: settingsStore.glassStyle
             radius: 11
-            color: root.isDark ? Qt.rgba(40 / 255, 40 / 255, 44 / 255, 0.95) : Qt.rgba(246 / 255, 246 / 255, 248 / 255, 0.96)
-            border.width: 1
-            border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)
         }
 
         DockMenuItem {
@@ -1831,6 +1821,11 @@ Window {
         DockMenuItem {
             text: root.isDark ? "切换到浅色外观" : "切换到深色外观"
             onTriggered: dockController.toggleTheme()
+        }
+
+        DockMenuItem {
+            text: settingsStore.glassStyle === "classic" ? "切换到 Tahoe 液态玻璃" : "切换到经典毛玻璃"
+            onTriggered: dockController.toggleGlassStyle()
         }
 
         DockMenuItem {

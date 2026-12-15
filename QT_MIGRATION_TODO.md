@@ -42,7 +42,7 @@
 - [ ] **启动保护与回滚**：将 `services/boot-guard.js` 机制迁移为原生启动健康检查
 - [ ] **多显示器管理**：封装 `ScreenManager`（监听屏幕热插拔、DPI 缩放变化、工作区 `SystemParametersInfo(SPI_SETWORKAREA)`）
 - [ ] **全局快捷键服务**：在 `src/platform/HotkeyService` 用 `RegisterHotKey` / 低级键盘钩子实现 `Alt+Space`、`F3`、`F4`、`Alt+Tab/`` `、Mac 键位映射等
-- [ ] **液态玻璃公共 QML 组件库**：在 `src/qml/components/` 抽离复用的毛玻璃面板、浅色/深色主题切换、微动效与上下文菜单组件
+- [x] **液态玻璃公共 QML 组件库**：在 `src/qml/components/` 抽离复用的液态透明玻璃/经典毛玻璃材质面板（`GlassSurface`）、内嵌卡片（`GlassCard`）、弹簧按钮（`GlassButton`）与 macOS 上下文菜单（`GlassMenu`/`GlassMenuItem`），支持 `glassStyle`（`tahoe` 液态透明玻璃 / `classic` 经典毛玻璃）与浅色/深色主题无缝实时切换并已接入 Dock 与 MenuBar
 
 ---
 

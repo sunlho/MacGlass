@@ -53,6 +53,7 @@ public:
     Q_INVOKABLE void openRecycleBin();
     Q_INVOKABLE void emptyRecycleBin();
     Q_INVOKABLE void toggleTheme();
+    Q_INVOKABLE void toggleGlassStyle();
     Q_INVOKABLE void toggleHideTaskbar();
     Q_INVOKABLE void toggleAutoHide();
 

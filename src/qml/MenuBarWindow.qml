@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "components"
 
 Window {
     id: mbRoot
@@ -22,6 +23,8 @@ Window {
     property bool aboutOpen: false
     property bool quickCcOpen: false
     property bool memPopoverOpen: false
+    property real memPopoverX: Math.max(8, width - 224 - 160)
+    property real quickCcPopoverX: Math.max(8, width - 248 - 10)
 
     // 仅真正需要菜单栏弹窗/下拉菜单接管整窗输入时才关闭穿透；灵动岛展开时保持左右空白区 100% 穿透
     readonly property bool anyLeftMenuOpen: appleMenu.visible || appMenu.visible || fileMenu.visible
@@ -45,7 +48,7 @@ Window {
         closeAllPopovers()
         closeAllLeftMenus()
         if (!wasOpen) {
-            menu.popup(anchorItem, 0, mbRoot.barHeight + 1)
+            menu.popup(anchorItem, 0, mbRoot.barHeight + 4)
         }
     }
 
@@ -54,13 +57,18 @@ Window {
             return
         }
         closeAllLeftMenus()
-        menu.popup(anchorItem, 0, mbRoot.barHeight + 1)
+        menu.popup(anchorItem, 0, mbRoot.barHeight + 4)
+    }
+
+    function anchorPopoverX(anchorItem, popW) {
+        var cx = anchorItem.mapToItem(mbRoot.contentItem, anchorItem.width / 2, 0).x
+        return Math.round(Math.max(8, Math.min(mbRoot.width - popW - 8, cx - popW / 2)))
     }
 
     x: Screen.virtualX
     y: Screen.virtualY
     width: Screen.width
-    height: 380
+    height: 480
     visible: true
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
@@ -462,6 +470,9 @@ Window {
                 onClicked: {
                     var next = !mbRoot.memPopoverOpen
                     mbRoot.closeAllPopovers()
+                    if (next) {
+                        mbRoot.memPopoverX = mbRoot.anchorPopoverX(btnMem, 224)
+                    }
                     mbRoot.memPopoverOpen = next
                 }
             }
@@ -503,6 +514,9 @@ Window {
                 onClicked: {
                     var next = !mbRoot.quickCcOpen
                     mbRoot.closeAllPopovers()
+                    if (next) {
+                        mbRoot.quickCcPopoverX = mbRoot.anchorPopoverX(btnCc, 248)
+                    }
                     mbRoot.quickCcOpen = next
                 }
                 content: Item {
@@ -665,12 +679,12 @@ Window {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         onAboutToShow: currentIndex = -1
         onClosed: currentIndex = -1
-        background: Rectangle {
+        background: GlassSurface {
             implicitWidth: 214
-            radius: 10
-            color: mbRoot.isDark ? Qt.rgba(40 / 255, 40 / 255, 44 / 255, 0.95) : Qt.rgba(246 / 255, 246 / 255, 248 / 255, 0.96)
-            border.width: 1
-            border.color: mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)
+            variant: "popover"
+            isDark: mbRoot.isDark
+            glassStyle: settingsStore.glassStyle
+            radius: 11
         }
     }
 
@@ -694,6 +708,10 @@ Window {
         MbMenuItem {
             text: mbRoot.isDark ? "切换到浅色外观" : "切换到深色外观"
             onTriggered: dockController.toggleTheme()
+        }
+        MbMenuItem {
+            text: settingsStore.glassStyle === "classic" ? "切换到 Tahoe 液态玻璃" : "切换到经典毛玻璃"
+            onTriggered: dockController.toggleGlassStyle()
         }
         MbMenuItem {
             text: settingsStore.hideWindowsTaskbar ? "显示 Windows 任务栏" : "隐藏 Windows 任务栏"
@@ -767,6 +785,10 @@ Window {
             onTriggered: dockController.toggleTheme()
         }
         MbMenuItem {
+            text: settingsStore.glassStyle === "classic" ? "切换 Tahoe 液态玻璃" : "切换经典毛玻璃"
+            onTriggered: dockController.toggleGlassStyle()
+        }
+        MbMenuItem {
             text: settingsStore.dockAutoHide ? "关闭程序坞自动隐藏" : "开启程序坞自动隐藏"
             onTriggered: dockController.toggleAutoHide()
         }
@@ -799,17 +821,21 @@ Window {
         }
     }
 
-    // ---- 内存状态小浮窗 ----
-    Rectangle {
+    // ---- 内存状态小浮窗（复用 GlassSurface + GlassButton） ----
+    Item {
         visible: mbRoot.memPopoverOpen
-        x: Math.max(8, mbRoot.width - width - 160)
-        y: mbRoot.barHeight + 6
+        x: mbRoot.memPopoverX
+        y: mbRoot.barHeight + 4
         width: 224
-        height: 92
-        radius: 12
-        color: mbRoot.isDark ? Qt.rgba(38 / 255, 38 / 255, 43 / 255, 0.95) : Qt.rgba(246 / 255, 246 / 255, 248 / 255, 0.96)
-        border.width: 1
-        border.color: mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)
+        height: 96
+
+        GlassSurface {
+            anchors.fill: parent
+            variant: "popover"
+            isDark: mbRoot.isDark
+            glassStyle: settingsStore.glassStyle
+            radius: 12
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -827,42 +853,33 @@ Window {
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
             }
-            Rectangle {
+            GlassButton {
                 Layout.fillWidth: true
-                height: 24
-                radius: 6
-                color: tmMouse.containsMouse ? "#0A64D8" : (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.06))
-                Text {
-                    anchors.centerIn: parent
-                    text: "打开任务管理器"
-                    color: tmMouse.containsMouse ? "#FFFFFF" : (mbRoot.isDark ? "#FFFFFF" : "#1D1D1F")
-                    font.pixelSize: 12
-                }
-                MouseArea {
-                    id: tmMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        mbRoot.memPopoverOpen = false
-                        menuBarController.openTaskManager()
-                    }
+                height: 26
+                text: "打开任务管理器"
+                onClicked: {
+                    mbRoot.memPopoverOpen = false
+                    menuBarController.openTaskManager()
                 }
             }
         }
     }
 
-    // ---- 快捷控制中心小浮窗（过渡版，后续迁完整 Control Center） ----
-    Rectangle {
+    // ---- 快捷控制中心小浮窗（复用 GlassSurface + GlassButton） ----
+    Item {
         visible: mbRoot.quickCcOpen
-        x: Math.max(8, mbRoot.width - width - 14)
-        y: mbRoot.barHeight + 6
-        width: 240
-        height: 156
-        radius: 14
-        color: mbRoot.isDark ? Qt.rgba(38 / 255, 38 / 255, 43 / 255, 0.95) : Qt.rgba(246 / 255, 246 / 255, 248 / 255, 0.96)
-        border.width: 1
-        border.color: mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)
+        x: mbRoot.quickCcPopoverX
+        y: mbRoot.barHeight + 4
+        width: 248
+        height: 206
+
+        GlassSurface {
+            anchors.fill: parent
+            variant: "popover"
+            isDark: mbRoot.isDark
+            glassStyle: settingsStore.glassStyle
+            radius: 14
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -882,99 +899,71 @@ Window {
                 columnSpacing: 8
                 rowSpacing: 8
 
-                Rectangle {
+                GlassButton {
                     Layout.fillWidth: true
                     height: 44
                     radius: 10
-                    color: mbRoot.isDark ? "#0A84FF" : Qt.rgba(0, 0, 0, 0.07)
-                    Text {
-                        anchors.centerIn: parent
-                        text: mbRoot.isDark ? "深色外观" : "浅色外观"
-                        color: mbRoot.isDark ? "#FFFFFF" : "#1D1D1F"
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: dockController.toggleTheme()
-                    }
+                    active: mbRoot.isDark
+                    text: mbRoot.isDark ? "深色外观" : "浅色外观"
+                    onClicked: dockController.toggleTheme()
                 }
 
-                Rectangle {
+                GlassButton {
                     Layout.fillWidth: true
                     height: 44
                     radius: 10
-                    color: settingsStore.dockAutoHide ? "#0A84FF" : (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.07))
-                    Text {
-                        anchors.centerIn: parent
-                        text: "自动隐藏 Dock"
-                        color: settingsStore.dockAutoHide ? "#FFFFFF" : (mbRoot.isDark ? "#FFFFFF" : "#1D1D1F")
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: dockController.toggleAutoHide()
-                    }
+                    active: settingsStore.glassStyle !== "classic"
+                    text: settingsStore.glassStyle === "classic" ? "经典毛玻璃" : "Tahoe 液态"
+                    onClicked: dockController.toggleGlassStyle()
                 }
 
-                Rectangle {
+                GlassButton {
                     Layout.fillWidth: true
                     height: 44
                     radius: 10
-                    color: settingsStore.hideWindowsTaskbar ? "#0A84FF" : (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.07))
-                    Text {
-                        anchors.centerIn: parent
-                        text: "隐藏任务栏"
-                        color: settingsStore.hideWindowsTaskbar ? "#FFFFFF" : (mbRoot.isDark ? "#FFFFFF" : "#1D1D1F")
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: dockController.toggleHideTaskbar()
-                    }
+                    active: settingsStore.dockAutoHide
+                    text: "自动隐藏 Dock"
+                    onClicked: dockController.toggleAutoHide()
                 }
 
-                Rectangle {
+                GlassButton {
                     Layout.fillWidth: true
                     height: 44
                     radius: 10
-                    color: mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.07)
-                    Text {
-                        anchors.centerIn: parent
-                        text: "系统设置"
-                        color: mbRoot.isDark ? "#FFFFFF" : "#1D1D1F"
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            mbRoot.quickCcOpen = false
-                            menuBarController.openSystemSettings()
-                        }
-                    }
+                    active: settingsStore.hideWindowsTaskbar
+                    text: "隐藏任务栏"
+                    onClicked: dockController.toggleHideTaskbar()
+                }
+            }
+
+            GlassButton {
+                Layout.fillWidth: true
+                height: 30
+                radius: 9
+                text: "打开系统设置"
+                onClicked: {
+                    mbRoot.quickCcOpen = false
+                    menuBarController.openSystemSettings()
                 }
             }
         }
     }
 
-    // ---- 「关于本机」液态玻璃弹窗 ----
-    Rectangle {
+    // ---- 「关于本机」液态玻璃弹窗（复用 GlassSurface） ----
+    Item {
         visible: mbRoot.aboutOpen
         x: Math.round((mbRoot.width - width) / 2)
         y: mbRoot.barHeight + 48
         width: 310
         height: 230
-        radius: 16
-        color: mbRoot.isDark ? Qt.rgba(38 / 255, 38 / 255, 43 / 255, 0.96) : Qt.rgba(246 / 255, 246 / 255, 248 / 255, 0.97)
-        border.width: 1
-        border.color: mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+
+        GlassSurface {
+            anchors.fill: parent
+            variant: "panel"
+            isDark: mbRoot.isDark
+            glassStyle: settingsStore.glassStyle
+            radius: 16
+        }
 
         // 左上角红点关闭按钮
         Rectangle {

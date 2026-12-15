@@ -547,6 +547,12 @@ void DockController::toggleTheme()
     m_settings->setThemeMode(isDark ? QStringLiteral("light") : QStringLiteral("dark"));
 }
 
+void DockController::toggleGlassStyle()
+{
+    const bool isClassic = (m_settings->glassStyle() == QLatin1String("classic"));
+    m_settings->setGlassStyle(isClassic ? QStringLiteral("tahoe") : QStringLiteral("classic"));
+}
+
 void DockController::toggleHideTaskbar()
 {
     m_settings->setHideWindowsTaskbar(!m_settings->hideWindowsTaskbar());
