@@ -2,6 +2,8 @@
 #include "platform/AppIconProvider.h"
 #include "platform/WindowThumbnailProvider.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -171,7 +173,7 @@ void DockController::refreshNow()
         nextPinned.push_back(std::move(item));
     }
 
-    // 2. 中区：未固定的正在运行应用（按进程聚合）
+    // 2. 中区：未固定的正在运行应用（按进程聚合，按首次出现顺序固定排列，不随窗口 Z-order 跳动）
     QVariantList nextRunning;
     QSet<QString> addedRunning;
     for (const auto& w : windows) {
@@ -179,6 +181,9 @@ void DockController::refreshNow()
             continue;
         }
         addedRunning.insert(w.processName);
+        if (!m_runningOrder.contains(w.processName)) {
+            m_runningOrder.insert(w.processName, ++m_runningSeq);
+        }
 
         const auto& procWins = byProc[w.processName];
         quint64 bestHwnd = w.hwnd;
@@ -204,12 +209,30 @@ void DockController::refreshNow()
         item.insert(QStringLiteral("hwnd"), bestHwnd);
         nextRunning.push_back(std::move(item));
     }
+    // 清理已退出进程记录，确保重新打开时排在最右侧（与 macOS 一致）
+    for (auto it = m_runningOrder.begin(); it != m_runningOrder.end(); ) {
+        if (!addedRunning.contains(it.key())) {
+            it = m_runningOrder.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::sort(nextRunning.begin(), nextRunning.end(), [this](const QVariant& a, const QVariant& b) {
+        const auto pa = a.toMap().value(QStringLiteral("processName")).toString();
+        const auto pb = b.toMap().value(QStringLiteral("processName")).toString();
+        return m_runningOrder.value(pa) < m_runningOrder.value(pb);
+    });
 
-    // 3. 右区：最小化的窗口
+    // 3. 右区：最小化的窗口（按最小化先后顺序排列，新最小化的接在最右侧）
     QVariantList nextMinimized;
+    QSet<quint64> liveMinHwnds;
     for (const auto& w : windows) {
         if (!w.isMinimized) {
             continue;
+        }
+        liveMinHwnds.insert(w.hwnd);
+        if (!m_minOrder.contains(w.hwnd)) {
+            m_minOrder.insert(w.hwnd, ++m_minSeq);
         }
         QVariantMap item;
         item.insert(QStringLiteral("id"), QStringLiteral("min:%1").arg(w.hwnd));
@@ -224,6 +247,18 @@ void DockController::refreshNow()
         item.insert(QStringLiteral("hwnd"), w.hwnd);
         nextMinimized.push_back(std::move(item));
     }
+    for (auto it = m_minOrder.begin(); it != m_minOrder.end(); ) {
+        if (!liveMinHwnds.contains(it.key())) {
+            it = m_minOrder.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::sort(nextMinimized.begin(), nextMinimized.end(), [this](const QVariant& a, const QVariant& b) {
+        const auto ha = a.toMap().value(QStringLiteral("hwnd")).toULongLong();
+        const auto hb = b.toMap().value(QStringLiteral("hwnd")).toULongLong();
+        return m_minOrder.value(ha) < m_minOrder.value(hb);
+    });
 
     // 生成轻量指纹避免无变化时触发 QML 反复重绘
     QString fp;

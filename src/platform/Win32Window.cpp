@@ -307,4 +307,36 @@ int Win32Window::screenIndexAtBottomEdge(int edgePx) const
     return -1;
 }
 
+bool Win32Window::isAnyMouseButtonDown() const
+{
+#ifdef _WIN32
+    return ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0)
+        || ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
+#else
+    return false;
+#endif
+}
+
+bool Win32Window::isCursorInsideWindow(QWindow* window) const
+{
+#ifdef _WIN32
+    if (!window || !window->isVisible()) {
+        return false;
+    }
+    HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (!hwnd) {
+        return false;
+    }
+    POINT pt{};
+    RECT rc{};
+    if (!GetCursorPos(&pt) || !GetWindowRect(hwnd, &rc)) {
+        return false;
+    }
+    return pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom;
+#else
+    Q_UNUSED(window);
+    return false;
+#endif
+}
+
 } // namespace macglass

@@ -24,7 +24,7 @@ Item {
     // 1:1 复刻原版 island.js islTarget(mode) 尺寸（宽、高、底部圆角）
     readonly property real targetW: {
         if (mode === "drag") return 400
-        if (mode === "expanded") return 440
+        if (mode === "expanded") return 460
         if (mode === "alert") return 380
         if (mode === "hud") return 320
         if (mode === "compact") return hovered ? 281 : 268
@@ -32,7 +32,7 @@ Item {
     }
     readonly property real targetH: {
         if (mode === "drag") return 108
-        if (mode === "expanded") return activeTab === "shelf" ? 236 : 196
+        if (mode === "expanded") return 214
         if (mode === "alert") return 64
         if (mode === "hud") return 32
         if (mode === "compact") return hovered ? 26 : 24
@@ -342,98 +342,165 @@ Item {
             }
         }
 
-        // ---- 4. 拖文件暂存提示视图 ----
-        RowLayout {
+        // ---- 4. 拖文件暂存提示视图（1:1 原版 .isl-drag / .drag-zone / .drop-orb） ----
+        Item {
             anchors.fill: parent
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
+            anchors.topMargin: 12
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            anchors.bottomMargin: 14
             visible: islandRoot.mode === "drag"
-            spacing: 12
 
             Rectangle {
-                width: 28
-                height: 28
-                radius: 14
-                color: "#0A84FF"
-                Text {
-                    anchors.centerIn: parent
-                    text: "+"
-                    color: "#FFFFFF"
-                    font.pixelSize: 18
-                    font.weight: Font.Bold
-                }
-            }
+                anchors.fill: parent
+                radius: 20
+                color: Qt.rgba(1, 1, 1, 0.04)
+                border.width: 1
+                border.color: Qt.rgba(1, 1, 1, 0.28)
 
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 2
-                Text {
-                    text: "松手即可暂存到文件架"
-                    color: "#FFFFFF"
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    text: "支持任意文件与文件夹"
-                    color: Qt.rgba(1, 1, 1, 0.58)
-                    font.pixelSize: 11
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 13
+
+                    Rectangle {
+                        width: 42
+                        height: 42
+                        radius: 21
+                        anchors.verticalCenter: parent.verticalCenter
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: "#5AC8FA" }
+                            GradientStop { position: 0.75; color: "#0A84FF" }
+                            GradientStop { position: 1.0; color: "#0066D6" }
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: "+"
+                            color: "#FFFFFF"
+                            font.pixelSize: 20
+                            font.weight: Font.Medium
+                        }
+                    }
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+                        Text {
+                            text: "松手即可暂存到文件架"
+                            color: "#FFFFFF"
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            text: "支持任意文件与文件夹"
+                            color: Qt.rgba(1, 1, 1, 0.50)
+                            font.pixelSize: 12
+                        }
+                    }
                 }
             }
         }
 
-        // ---- 5. 展开大面板（正在播放 / 专注计时 / 文件暂存架） ----
+        // ---- 5. 展开大面板（1:1 原版 .isl-home / .hub-top / .hub-tabs / .hub-card 统一尺寸与边距） ----
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 14
+            anchors.topMargin: 10
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            anchors.bottomMargin: 14
             visible: islandRoot.mode === "expanded"
             spacing: 10
 
-            // 顶部 Tab 栏 + 收起按钮
+            // 顶栏：macOS 分段标签栏 (.hub-tabs) + 收起按钮 (.hub-x)
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                Layout.preferredHeight: 28
+                spacing: 10
 
-                Repeater {
-                    model: [
-                        { id: "music", label: "正在播放" },
-                        { id: "timer", label: "专注计时" },
-                        { id: "shelf", label: "文件架 (" + islandController.shelfItems.length + ")" }
-                    ]
-                    delegate: Rectangle {
-                        height: 24
-                        width: tabLbl.implicitWidth + 18
-                        radius: 12
-                        color: islandRoot.activeTab === modelData.id
-                               ? Qt.rgba(1, 1, 1, 0.22)
-                               : Qt.rgba(1, 1, 1, 0.07)
-                        Text {
-                            id: tabLbl
-                            anchors.centerIn: parent
-                            text: modelData.label
-                            color: islandRoot.activeTab === modelData.id ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.65)
-                            font.pixelSize: 11
-                            font.weight: islandRoot.activeTab === modelData.id ? Font.DemiBold : Font.Normal
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: islandRoot.activeTab = modelData.id
+                // 统一底槽分段控件 (.hub-tabs)
+                Rectangle {
+                    height: 28
+                    width: tabRow.implicitWidth + 4
+                    radius: 10
+                    color: Qt.rgba(1, 1, 1, 0.075)
+
+                    Row {
+                        id: tabRow
+                        anchors.centerIn: parent
+                        spacing: 2
+
+                        Repeater {
+                            model: [
+                                { id: "music", label: "正在播放", badge: 0 },
+                                { id: "timer", label: "专注计时", badge: 0 },
+                                { id: "shelf", label: "文件架", badge: islandController.shelfItems.length }
+                            ]
+                            delegate: Rectangle {
+                                readonly property bool isActive: islandRoot.activeTab === modelData.id
+                                height: 24
+                                width: tabInner.implicitWidth + 20
+                                radius: 8
+                                color: isActive ? Qt.rgba(1, 1, 1, 0.17) : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 150 } }
+
+                                Row {
+                                    id: tabInner
+                                    anchors.centerIn: parent
+                                    spacing: 5
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData.label
+                                        color: parent.parent.isActive
+                                               ? "#FFFFFF"
+                                               : (tabHover.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.58))
+                                        font.pixelSize: 12
+                                        font.weight: parent.parent.isActive ? Font.DemiBold : Font.Medium
+                                    }
+
+                                    Rectangle {
+                                        visible: modelData.badge > 0
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Math.max(15, badgeTxt.implicitWidth + 8)
+                                        height: 15
+                                        radius: 7.5
+                                        color: "#0A84FF"
+                                        Text {
+                                            id: badgeTxt
+                                            anchors.centerIn: parent
+                                            text: String(modelData.badge)
+                                            color: "#FFFFFF"
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: tabHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: islandRoot.activeTab = modelData.id
+                                }
+                            }
                         }
                     }
                 }
 
                 Item { Layout.fillWidth: true }
 
+                // 右侧收起按钮 (#btn-collapse-island.hub-x)
                 Rectangle {
-                    width: 22
-                    height: 22
-                    radius: 11
-                    color: closeIslMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.10)
+                    width: 24
+                    height: 24
+                    radius: 12
+                    color: closeIslMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.10)
                     Text {
                         anchors.centerIn: parent
                         text: "×"
-                        color: "#FFFFFF"
-                        font.pixelSize: 13
+                        color: closeIslMouse.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.80)
+                        font.pixelSize: 14
                     }
                     MouseArea {
                         id: closeIslMouse
@@ -445,237 +512,521 @@ Item {
                 }
             }
 
-            // Tab 1：正在播放
-            ColumnLayout {
-                visible: islandRoot.activeTab === "music"
+            // 统一深色卡片内容区 (.hub-card)：切换任意页签外框高度与四周边距完全一致
+            Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 10
+                radius: 18
+                color: Qt.rgba(1, 1, 1, 0.065)
+                clip: true
 
-                RowLayout {
-                    Layout.fillWidth: true
+                // ---- Tab 1：正在播放（1:1 原版 .isl-music） ----
+                ColumnLayout {
+                    visible: islandRoot.activeTab === "music"
+                    anchors.fill: parent
+                    anchors.topMargin: 14
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    anchors.bottomMargin: 12
                     spacing: 12
 
-                    Rectangle {
-                        width: 52
-                        height: 52
-                        radius: 10
-                        color: Qt.rgba(1, 1, 1, 0.10)
-                        clip: true
-                        Image {
-                            visible: islandController.mediaArtUrl.length > 0
-                            anchors.fill: parent
-                            source: islandController.mediaArtUrl
-                            fillMode: Image.PreserveAspectCrop
-                            smooth: true
-                        }
-                        Text {
-                            visible: islandController.mediaArtUrl.length === 0
-                            anchors.centerIn: parent
-                            text: "♪"
-                            color: Qt.rgba(1, 1, 1, 0.55)
-                            font.pixelSize: 22
-                        }
-                    }
-
-                    ColumnLayout {
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 3
-                        Text {
-                            Layout.fillWidth: true
-                            text: islandController.hasMedia ? islandController.mediaTitle : "当前没有正在播放的媒体"
-                            color: "#FFFFFF"
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: islandController.hasMedia
-                                  ? (islandController.mediaArtist.length > 0 ? islandController.mediaArtist : "媒体会话")
-                                  : "打开网易云、QQ 音乐或浏览器播放即可同步"
-                            color: Qt.rgba(1, 1, 1, 0.60)
-                            font.pixelSize: 12
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                        }
-                    }
-                }
+                        spacing: 13
 
-                // 播放控制按钮
-                RowLayout {
-                    Layout.alignment: Qt.AlignHCenter
-                    spacing: 22
-
-                    Rectangle {
-                        width: 34; height: 34; radius: 17
-                        color: prevMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
-                        Text { anchors.centerIn: parent; text: "⏮"; color: "#FFFFFF"; font.pixelSize: 16 }
-                        MouseArea { id: prevMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: islandController.mediaPrev() }
-                    }
-
-                    Rectangle {
-                        width: 40; height: 40; radius: 20
-                        color: playMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.18)
-                        Text { anchors.centerIn: parent; text: islandController.mediaPlaying ? "⏸" : "▶"; color: "#FFFFFF"; font.pixelSize: 16 }
-                        MouseArea { id: playMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: islandController.mediaPlayPause() }
-                    }
-
-                    Rectangle {
-                        width: 34; height: 34; radius: 17
-                        color: nextMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
-                        Text { anchors.centerIn: parent; text: "⏭"; color: "#FFFFFF"; font.pixelSize: 16 }
-                        MouseArea { id: nextMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: islandController.mediaNext() }
-                    }
-                }
-            }
-
-            // Tab 2：专注番茄钟
-            ColumnLayout {
-                visible: islandRoot.activeTab === "timer"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 8
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-
-                    Text {
-                        text: islandController.pomoText
-                        color: "#FF9F0A"
-                        font.pixelSize: 34
-                        font.weight: Font.DemiBold
-                        font.family: "Consolas"
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    ColumnLayout {
-                        spacing: 6
-                        Row {
-                            spacing: 6
-                            Rectangle {
-                                width: 58; height: 26; radius: 13
-                                color: islandController.pomoMode === "focus" ? "#FF9F0A" : Qt.rgba(1, 1, 1, 0.12)
-                                Text { anchors.centerIn: parent; text: "专注 25m"; color: "#FFFFFF"; font.pixelSize: 11 }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: islandController.setPomoPreset(25, "focus") }
+                        Rectangle {
+                            width: 60
+                            height: 60
+                            radius: 14
+                            clip: true
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#FA5C74" }
+                                GradientStop { position: 1.0; color: "#B03AEA" }
                             }
-                            Rectangle {
-                                width: 54; height: 26; radius: 13
-                                color: islandController.pomoMode === "break" ? "#30D158" : Qt.rgba(1, 1, 1, 0.12)
-                                Text { anchors.centerIn: parent; text: "休息 5m"; color: "#FFFFFF"; font.pixelSize: 11 }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: islandController.setPomoPreset(5, "break") }
-                            }
-                        }
-
-                        Row {
-                            spacing: 6
-                            Rectangle {
-                                width: 58; height: 28; radius: 14
-                                color: islandController.pomoRunning ? "#FF453A" : "#30D158"
-                                Text { anchors.centerIn: parent; text: islandController.pomoRunning ? "暂停" : "开始"; color: "#FFFFFF"; font.pixelSize: 12; font.weight: Font.DemiBold }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: islandController.togglePomo() }
-                            }
-                            Rectangle {
-                                width: 54; height: 28; radius: 14
-                                color: Qt.rgba(1, 1, 1, 0.14)
-                                Text { anchors.centerIn: parent; text: "重置"; color: "#FFFFFF"; font.pixelSize: 12 }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: islandController.resetPomo() }
-                            }
-                        }
-                    }
-                }
-
-                // 进度条
-                Rectangle {
-                    Layout.fillWidth: true
-                    height: 5
-                    radius: 2.5
-                    color: Qt.rgba(1, 1, 1, 0.15)
-                    Rectangle {
-                        width: parent.width * islandController.pomoProgress
-                        height: parent.height
-                        radius: 2.5
-                        color: islandController.pomoMode === "focus" ? "#FF9F0A" : "#30D158"
-                    }
-                }
-            }
-
-            // Tab 3：文件暂存架
-            ColumnLayout {
-                visible: islandRoot.activeTab === "shelf"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 6
-
-                Text {
-                    visible: islandController.shelfItems.length === 0
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: 28
-                    text: "把任意文件拖到顶部灵动岛即可暂存"
-                    color: Qt.rgba(1, 1, 1, 0.48)
-                    font.pixelSize: 12
-                }
-
-                ListView {
-                    visible: islandController.shelfItems.length > 0
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    spacing: 4
-                    model: islandController.shelfItems
-                    delegate: Rectangle {
-                        width: ListView.view.width
-                        height: 30
-                        radius: 8
-                        color: shelfRowMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.06)
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 8
-                            spacing: 8
-
                             Image {
-                                width: 18; height: 18
-                                source: modelData.iconUrl
-                                sourceSize.width: 48; sourceSize.height: 48
-                                asynchronous: true; smooth: true; mipmap: true
+                                visible: islandController.mediaArtUrl.length > 0
+                                anchors.fill: parent
+                                source: islandController.mediaArtUrl
+                                fillMode: Image.PreserveAspectCrop
+                                smooth: true
                             }
                             Text {
-                                Layout.fillWidth: true
-                                text: modelData.name
+                                visible: islandController.mediaArtUrl.length === 0
+                                anchors.centerIn: parent
+                                text: "♪"
                                 color: "#FFFFFF"
-                                font.pixelSize: 12
-                                elide: Text.ElideMiddle
+                                font.pixelSize: 24
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                Layout.fillWidth: true
+                                text: islandController.hasMedia ? "正在播放" : "媒体中心"
+                                color: Qt.rgba(1, 1, 1, 0.40)
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
                                 maximumLineCount: 1
                             }
                             Text {
-                                text: "×"
-                                color: Qt.rgba(1, 1, 1, 0.55)
-                                font.pixelSize: 13
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: islandController.removeShelfIndex(index)
+                                Layout.fillWidth: true
+                                text: islandController.hasMedia ? islandController.mediaTitle : "当前没有正在播放的媒体"
+                                color: "#FFFFFF"
+                                font.pixelSize: 15
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: islandController.hasMedia
+                                      ? (islandController.mediaArtist.length > 0 ? islandController.mediaArtist : "媒体会话")
+                                      : "打开网易云、QQ 音乐或浏览器播放即可同步"
+                                color: Qt.rgba(1, 1, 1, 0.56)
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                            }
+                        }
+
+                        // 右侧 5 根动态声波条 (.im-top .isl-wave)
+                        Row {
+                            visible: islandController.hasMedia
+                            spacing: 2.5
+                            Layout.alignment: Qt.AlignVCenter
+                            Repeater {
+                                model: 5
+                                delegate: Rectangle {
+                                    width: 3
+                                    height: islandController.mediaPlaying ? 10 : 5
+                                    radius: 1.5
+                                    color: "#FF6B8A"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    SequentialAnimation on height {
+                                        running: islandRoot.mode === "expanded" && islandRoot.activeTab === "music" && islandController.mediaPlaying
+                                        loops: Animation.Infinite
+                                        NumberAnimation { to: 16 - (index % 2) * 4; duration: 240 + index * 65; easing.type: Easing.InOutSine }
+                                        NumberAnimation { to: 5 + (index % 2) * 3; duration: 240 + index * 55; easing.type: Easing.InOutSine }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillHeight: true }
+
+                    // 底部播放控制栏 (.im-ctrls) — 纯矢量 SF 风格图标
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredHeight: 38
+                        spacing: 30
+
+                        // 上一首
+                        Rectangle {
+                            width: 38; height: 38; radius: 19
+                            color: prevMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                            Shape {
+                                anchors.centerIn: parent
+                                width: 18; height: 14
+                                antialiasing: true
+                                ShapePath {
+                                    fillColor: "#FFFFFF"; strokeWidth: 0
+                                    startX: 9; startY: 2
+                                    PathLine { x: 1; y: 7 }
+                                    PathLine { x: 9; y: 12 }
+                                    PathLine { x: 9; y: 2 }
+                                }
+                                ShapePath {
+                                    fillColor: "#FFFFFF"; strokeWidth: 0
+                                    startX: 17; startY: 2
+                                    PathLine { x: 9; y: 7 }
+                                    PathLine { x: 17; y: 12 }
+                                    PathLine { x: 17; y: 2 }
+                                }
+                            }
+                            MouseArea { id: prevMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: islandController.mediaPrev() }
+                        }
+
+                        // 播放 / 暂停
+                        Rectangle {
+                            width: 44; height: 44; radius: 22
+                            color: playMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08)
+                            // 暂停：双竖条
+                            Row {
+                                visible: islandController.mediaPlaying
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Rectangle { width: 4.5; height: 16; radius: 1.5; color: "#FFFFFF" }
+                                Rectangle { width: 4.5; height: 16; radius: 1.5; color: "#FFFFFF" }
+                            }
+                            // 播放：实心右三角
+                            Shape {
+                                visible: !islandController.mediaPlaying
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: 1.5
+                                width: 15; height: 17
+                                antialiasing: true
+                                ShapePath {
+                                    fillColor: "#FFFFFF"; strokeWidth: 0
+                                    startX: 1; startY: 1
+                                    PathLine { x: 14; y: 8.5 }
+                                    PathLine { x: 1; y: 16 }
+                                    PathLine { x: 1; y: 1 }
+                                }
+                            }
+                            MouseArea { id: playMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: islandController.mediaPlayPause() }
+                        }
+
+                        // 下一首
+                        Rectangle {
+                            width: 38; height: 38; radius: 19
+                            color: nextMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                            Shape {
+                                anchors.centerIn: parent
+                                width: 18; height: 14
+                                antialiasing: true
+                                ShapePath {
+                                    fillColor: "#FFFFFF"; strokeWidth: 0
+                                    startX: 1; startY: 2
+                                    PathLine { x: 9; y: 7 }
+                                    PathLine { x: 1; y: 12 }
+                                    PathLine { x: 1; y: 2 }
+                                }
+                                ShapePath {
+                                    fillColor: "#FFFFFF"; strokeWidth: 0
+                                    startX: 9; startY: 2
+                                    PathLine { x: 17; y: 7 }
+                                    PathLine { x: 9; y: 12 }
+                                    PathLine { x: 9; y: 2 }
+                                }
+                            }
+                            MouseArea { id: nextMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: islandController.mediaNext() }
+                        }
+                    }
+                }
+
+                // ---- Tab 2：专注计时（1:1 原版 .isl-timer + .hseg） ----
+                ColumnLayout {
+                    visible: islandRoot.activeTab === "timer"
+                    anchors.fill: parent
+                    anchors.topMargin: 14
+                    anchors.leftMargin: 18
+                    anchors.rightMargin: 18
+                    anchors.bottomMargin: 14
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 12
+
+                        // 左侧：圆形控制按钮 (.it-btns) + 分段模式切换 (.hseg)
+                        ColumnLayout {
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 12
+
+                            Row {
+                                spacing: 10
+                                // 主按钮：暂停/继续 (.it-btn.main) — 1:1 原版纯橙色矢量图标
+                                Rectangle {
+                                    width: 44; height: 44; radius: 22
+                                    color: pomoToggleMouse.containsMouse
+                                           ? Qt.rgba(255 / 255, 159 / 255, 10 / 255, 0.38)
+                                           : Qt.rgba(255 / 255, 159 / 255, 10 / 255, 0.28)
+                                    // 暂停：两根纯橙圆角竖条
+                                    Row {
+                                        visible: islandController.pomoRunning
+                                        anchors.centerIn: parent
+                                        spacing: 4
+                                        Rectangle { width: 4.5; height: 15; radius: 1.5; color: "#FF9F0A" }
+                                        Rectangle { width: 4.5; height: 15; radius: 1.5; color: "#FF9F0A" }
+                                    }
+                                    // 开始/继续：纯橙实心右三角
+                                    Shape {
+                                        visible: !islandController.pomoRunning
+                                        anchors.centerIn: parent
+                                        anchors.horizontalCenterOffset: 1.5
+                                        width: 14; height: 16
+                                        antialiasing: true
+                                        ShapePath {
+                                            fillColor: "#FF9F0A"; strokeWidth: 0
+                                            startX: 1; startY: 1
+                                            PathLine { x: 13; y: 8 }
+                                            PathLine { x: 1; y: 15 }
+                                            PathLine { x: 1; y: 1 }
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: pomoToggleMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: islandController.togglePomo()
+                                    }
+                                }
+                                // 次按钮：结束/重置 (.it-btn) — 1:1 原版纯白矢量 ×
+                                Rectangle {
+                                    width: 44; height: 44; radius: 22
+                                    color: pomoResetMouse.containsMouse
+                                           ? Qt.rgba(1, 1, 1, 0.26)
+                                           : Qt.rgba(1, 1, 1, 0.16)
+                                    Item {
+                                        anchors.centerIn: parent
+                                        width: 14; height: 14
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 15; height: 2.2; radius: 1.1; color: "#FFFFFF"
+                                            rotation: 45; antialiasing: true
+                                        }
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 15; height: 2.2; radius: 1.1; color: "#FFFFFF"
+                                            rotation: -45; antialiasing: true
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: pomoResetMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: islandController.resetPomo()
+                                    }
+                                }
+                            }
+
+                            // 1:1 原版 .hseg 分段模式切换
+                            Rectangle {
+                                height: 26
+                                width: pomoSegRow.implicitWidth + 4
+                                radius: 8
+                                color: Qt.rgba(1, 1, 1, 0.08)
+
+                                Row {
+                                    id: pomoSegRow
+                                    anchors.centerIn: parent
+                                    spacing: 2
+
+                                    Rectangle {
+                                        height: 22; width: 64; radius: 6
+                                        color: islandController.pomoMode === "focus" ? Qt.rgba(1, 1, 1, 0.18) : "transparent"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "专注 25m"
+                                            color: islandController.pomoMode === "focus" ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.58)
+                                            font.pixelSize: 11
+                                            font.weight: islandController.pomoMode === "focus" ? Font.DemiBold : Font.Normal
+                                        }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: islandController.setPomoPreset(25, "focus") }
+                                    }
+                                    Rectangle {
+                                        height: 22; width: 60; radius: 6
+                                        color: islandController.pomoMode === "break" ? Qt.rgba(1, 1, 1, 0.18) : "transparent"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "短休 5m"
+                                            color: islandController.pomoMode === "break" ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.58)
+                                            font.pixelSize: 11
+                                            font.weight: islandController.pomoMode === "break" ? Font.DemiBold : Font.Normal
+                                        }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: islandController.setPomoPreset(5, "break") }
+                                    }
                                 }
                             }
                         }
 
-                        MouseArea {
-                            id: shelfRowMouse
-                            anchors.fill: parent
-                            anchors.rightMargin: 24
-                            hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: function(mouse) {
-                                if (mouse.button === Qt.LeftButton) {
-                                    islandController.openShelfItem(modelData.path)
-                                } else if (mouse.button === Qt.RightButton) {
-                                    islandController.revealShelfItem(modelData.path)
+                        Item { Layout.fillWidth: true }
+
+                        // 右侧：橙色标题 + 大号等宽数字 (.it-right / .it-time)
+                        ColumnLayout {
+                            Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+                            spacing: 2
+
+                            Text {
+                                Layout.alignment: Qt.AlignRight
+                                text: islandController.pomoMode === "focus" ? "专注计时" : "短休计时"
+                                color: islandController.pomoMode === "focus" ? "#FF9F0A" : "#30D158"
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                Layout.alignment: Qt.AlignRight
+                                text: islandController.pomoText
+                                color: islandController.pomoMode === "focus" ? "#FF9F0A" : "#30D158"
+                                opacity: islandController.pomoRunning ? 1.0 : 0.60
+                                font.pixelSize: 44
+                                font.weight: Font.Medium
+                                font.family: "Consolas"
+                            }
+                        }
+                    }
+
+                    // 底部细进度条
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 4
+                        radius: 2
+                        color: Qt.rgba(1, 1, 1, 0.14)
+                        Rectangle {
+                            width: parent.width * islandController.pomoProgress
+                            height: parent.height
+                            radius: 2
+                            color: islandController.pomoMode === "focus" ? "#FF9F0A" : "#30D158"
+                        }
+                    }
+                }
+
+                // ---- Tab 3：文件暂存架（1:1 原版 .home-shelf / .hs-zone / .shelf-item） ----
+                ColumnLayout {
+                    visible: islandRoot.activeTab === "shelf"
+                    anchors.fill: parent
+                    anchors.topMargin: 10
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    anchors.bottomMargin: 10
+                    spacing: 8
+
+                    // 空态：原版虚线投放区 (.hs-zone)
+                    Rectangle {
+                        visible: islandController.shelfItems.length === 0
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 14
+                        color: Qt.rgba(1, 1, 1, 0.02)
+                        border.width: 1
+                        border.color: Qt.rgba(1, 1, 1, 0.20)
+
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 8
+
+                            Rectangle {
+                                width: 38; height: 38; radius: 19
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: "#5AC8FA" }
+                                    GradientStop { position: 0.75; color: "#0A84FF" }
+                                    GradientStop { position: 1.0; color: "#0066D6" }
+                                }
+                                Text { anchors.centerIn: parent; text: "+"; color: "#FFFFFF"; font.pixelSize: 19; font.weight: Font.Medium }
+                            }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "把文件拖到顶部灵动岛暂存"
+                                color: Qt.rgba(1, 1, 1, 0.90)
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "左键打开 · 右键在资源管理器中定位"
+                                color: Qt.rgba(1, 1, 1, 0.45)
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+
+                    // 有文件时：标题栏 + 紧凑列表 (.shelf-item)
+                    RowLayout {
+                        visible: islandController.shelfItems.length > 0
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 4
+                        Layout.rightMargin: 2
+
+                        Text {
+                            text: "文件暂存架"
+                            color: "#FFFFFF"
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            text: islandController.shelfItems.length + " 项"
+                            color: Qt.rgba(1, 1, 1, 0.45)
+                            font.pixelSize: 11
+                        }
+                        Item { Layout.fillWidth: true }
+                        Rectangle {
+                            height: 22
+                            width: 44
+                            radius: 7
+                            color: clearShelfMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.10)
+                            Text { anchors.centerIn: parent; text: "清空"; color: Qt.rgba(1, 1, 1, 0.85); font.pixelSize: 11 }
+                            MouseArea {
+                                id: clearShelfMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: islandController.clearShelf()
+                            }
+                        }
+                    }
+
+                    ListView {
+                        visible: islandController.shelfItems.length > 0
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 2
+                        model: islandController.shelfItems
+                        delegate: Rectangle {
+                            width: ListView.view.width
+                            height: 26
+                            radius: 7
+                            color: shelfRowMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 7
+                                anchors.rightMargin: 4
+                                spacing: 7
+
+                                Image {
+                                    width: 16; height: 16
+                                    source: modelData.iconUrl
+                                    sourceSize.width: 48; sourceSize.height: 48
+                                    asynchronous: true; smooth: true; mipmap: true
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.name
+                                    color: Qt.rgba(1, 1, 1, 0.92)
+                                    font.pixelSize: 12
+                                    elide: Text.ElideMiddle
+                                    maximumLineCount: 1
+                                }
+                                Rectangle {
+                                    width: 18; height: 18; radius: 9
+                                    color: delItemMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "×"
+                                        color: delItemMouse.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.45)
+                                        font.pixelSize: 12
+                                    }
+                                    MouseArea {
+                                        id: delItemMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: islandController.removeShelfIndex(index)
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: shelfRowMouse
+                                anchors.fill: parent
+                                anchors.rightMargin: 24
+                                hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: function(mouse) {
+                                    if (mouse.button === Qt.LeftButton) {
+                                        islandController.openShelfItem(modelData.path)
+                                    } else if (mouse.button === Qt.RightButton) {
+                                        islandController.revealShelfItem(modelData.path)
+                                    }
                                 }
                             }
                         }

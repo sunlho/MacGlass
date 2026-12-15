@@ -262,7 +262,9 @@ QImage AppIconProvider::renderBuiltinIcon(const QString& key, int px) const
     QPainter painter(&img);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    renderer.render(&painter, QRectF(0, 0, px, px));
+    // 四周留出透明安全边（256px 下 4px），避免 GPU 亚像素移动/缩放时纹理硬边界跨过像素中心 .5 导致左右边缘少一列/多一列像素跳变
+    const qreal pad = std::max(2.0, static_cast<qreal>(px) / 64.0);
+    renderer.render(&painter, QRectF(pad, pad, px - pad * 2.0, px - pad * 2.0));
     return img;
 }
 

@@ -26,6 +26,10 @@ public:
     Q_INVOKABLE bool isCursorAtTopEdge(QWindow* window, int edgePx = 4) const;
     // 多显示器：检测鼠标是否碰到任意一块屏幕的底边，返回对应 QGuiApplication::screens() 索引（未碰到返回 -1）
     Q_INVOKABLE int screenIndexAtBottomEdge(int edgePx = 6) const;
+    // 检测鼠标左键/右键当前是否按下（用于灵动岛穿透状态下点击外部自动收起）
+    Q_INVOKABLE bool isAnyMouseButtonDown() const;
+    // 检测全局鼠标指针是否在指定窗口矩形内（用于点击屏幕下半部分时自动关闭菜单栏下拉菜单）
+    Q_INVOKABLE bool isCursorInsideWindow(QWindow* window) const;
 };
 
 } // namespace macglass

@@ -20,10 +20,39 @@ Window {
     property bool quickCcOpen: false
     property bool memPopoverOpen: false
 
-    readonly property bool anyMenuOpen: appleMenu.visible || appMenu.visible || fileMenu.visible
-                                        || editMenu.visible || viewMenu.visible || windowMenu.visible
-                                        || helpMenu.visible || aboutOpen || quickCcOpen || memPopoverOpen
-                                        || dynamicIsland.isInteractiveOpen
+    // 仅真正需要菜单栏弹窗/下拉菜单接管整窗输入时才关闭穿透；灵动岛展开时保持左右空白区 100% 穿透
+    readonly property bool anyLeftMenuOpen: appleMenu.visible || appMenu.visible || fileMenu.visible
+                                            || editMenu.visible || viewMenu.visible || windowMenu.visible
+                                            || helpMenu.visible
+    readonly property bool anyDropdownOpen: anyLeftMenuOpen || aboutOpen || quickCcOpen || memPopoverOpen
+    readonly property bool anyMenuOpen: anyDropdownOpen || dynamicIsland.isInteractiveOpen
+
+    function closeAllLeftMenus() {
+        appleMenu.close()
+        appMenu.close()
+        fileMenu.close()
+        editMenu.close()
+        viewMenu.close()
+        windowMenu.close()
+        helpMenu.close()
+    }
+
+    function openLeftMenu(menu, anchorItem) {
+        var wasOpen = menu.visible
+        closeAllPopovers()
+        closeAllLeftMenus()
+        if (!wasOpen) {
+            menu.popup(anchorItem, 0, mbRoot.barHeight + 1)
+        }
+    }
+
+    function switchLeftMenuOnHover(menu, anchorItem) {
+        if (!anyLeftMenuOpen || menu.visible) {
+            return
+        }
+        closeAllLeftMenus()
+        menu.popup(anchorItem, 0, mbRoot.barHeight + 1)
+    }
 
     x: Screen.virtualX
     y: Screen.virtualY
@@ -115,7 +144,7 @@ Window {
                 return
             }
 
-            // 精准双矩形热区：仅 24px 菜单栏 + 灵动岛当前胶囊范围拦截鼠标，其余透明区（含灵动岛左下/右下）100% 穿透
+            // 精准双矩形热区：仅 24px 菜单栏 + 灵动岛当前胶囊范围拦截鼠标，其余透明区（含灵动岛左右两侧及下方）100% 穿透
             var islLeft = dynamicIsland.x + dynamicIsland.boxX
             var islTop = dynamicIsland.y + dynamicIsland.boxY
             var islRight = islLeft + dynamicIsland.boxW
@@ -123,7 +152,18 @@ Window {
             var inBar = win32Window.syncMenuBarHitTest(
                 mbRoot, mbRoot.barHeight + 2,
                 islLeft, islTop, islRight, islBottom,
-                mbRoot.anyMenuOpen)
+                mbRoot.anyDropdownOpen)
+
+            // 灵动岛展开且鼠标在外部区域点击时，既穿透点中下方应用，又自动平滑收起灵动岛
+            if (dynamicIsland.expanded && !inBar && !mbRoot.anyDropdownOpen && win32Window.isAnyMouseButtonDown()) {
+                dynamicIsland.collapse()
+            }
+
+            // 下拉菜单/状态弹窗展开时，点击屏幕下半部分（MenuBarWindow 之外）自动关闭，不残留打开态
+            if (mbRoot.anyDropdownOpen && !win32Window.isCursorInsideWindow(mbRoot) && win32Window.isAnyMouseButtonDown()) {
+                mbRoot.closeAllLeftMenus()
+                mbRoot.closeAllPopovers()
+            }
 
             if (mbRoot.coverMode && mbRoot.topEdgeRevealed) {
                 if (inBar || mbRoot.anyMenuOpen) {
@@ -152,10 +192,10 @@ Window {
         dynamicIsland.collapse()
     }
 
-    // 点击空白透明区域关闭弹窗
+    // 点击空白透明区域关闭菜单栏弹窗（不含灵动岛，灵动岛外部保持 100% 穿透并在外部点击时自动收起）
     MouseArea {
         anchors.fill: parent
-        visible: mbRoot.aboutOpen || mbRoot.quickCcOpen || mbRoot.memPopoverOpen || dynamicIsland.expanded
+        visible: mbRoot.aboutOpen || mbRoot.quickCcOpen || mbRoot.memPopoverOpen
         onClicked: mbRoot.closeAllPopovers()
     }
 
@@ -203,10 +243,8 @@ Window {
             BarPillButton {
                 id: btnApple
                 active: appleMenu.visible
-                onClicked: {
-                    mbRoot.closeAllPopovers()
-                    appleMenu.popup(btnApple, 0, mbRoot.barHeight + 2)
-                }
+                onTriggered: mbRoot.openLeftMenu(appleMenu, btnApple)
+                onHoveredEntered: mbRoot.switchLeftMenuOnHover(appleMenu, btnApple)
                 content: Item {
                     width: 14
                     height: 14
@@ -233,60 +271,48 @@ Window {
                 text: menuBarController.foregroundAppName
                 boldText: true
                 active: appMenu.visible
-                onClicked: {
-                    mbRoot.closeAllPopovers()
-                    appMenu.popup(btnApp, 0, mbRoot.barHeight + 2)
-                }
+                onTriggered: mbRoot.openLeftMenu(appMenu, btnApp)
+                onHoveredEntered: mbRoot.switchLeftMenuOnHover(appMenu, btnApp)
             }
 
             BarTextButton {
                 id: btnFile
                 text: "文件"
                 active: fileMenu.visible
-                onClicked: {
-                    mbRoot.closeAllPopovers()
-                    fileMenu.popup(btnFile, 0, mbRoot.barHeight + 2)
-                }
+                onTriggered: mbRoot.openLeftMenu(fileMenu, btnFile)
+                onHoveredEntered: mbRoot.switchLeftMenuOnHover(fileMenu, btnFile)
             }
 
             BarTextButton {
                 id: btnEdit
                 text: "编辑"
                 active: editMenu.visible
-                onClicked: {
-                    mbRoot.closeAllPopovers()
-                    editMenu.popup(btnEdit, 0, mbRoot.barHeight + 2)
-                }
+                onTriggered: mbRoot.openLeftMenu(editMenu, btnEdit)
+                onHoveredEntered: mbRoot.switchLeftMenuOnHover(editMenu, btnEdit)
             }
 
             BarTextButton {
                 id: btnView
                 text: "显示"
                 active: viewMenu.visible
-                onClicked: {
-                    mbRoot.closeAllPopovers()
-                    viewMenu.popup(btnView, 0, mbRoot.barHeight + 2)
-                }
+                onTriggered: mbRoot.openLeftMenu(viewMenu, btnView)
+                onHoveredEntered: mbRoot.switchLeftMenuOnHover(viewMenu, btnView)
             }
 
             BarTextButton {
                 id: btnWindow
                 text: "窗口"
                 active: windowMenu.visible
-                onClicked: {
-                    mbRoot.closeAllPopovers()
-                    windowMenu.popup(btnWindow, 0, mbRoot.barHeight + 2)
-                }
+                onTriggered: mbRoot.openLeftMenu(windowMenu, btnWindow)
+                onHoveredEntered: mbRoot.switchLeftMenuOnHover(windowMenu, btnWindow)
             }
 
             BarTextButton {
                 id: btnHelp
                 text: "帮助"
                 active: helpMenu.visible
-                onClicked: {
-                    mbRoot.closeAllPopovers()
-                    helpMenu.popup(btnHelp, 0, mbRoot.barHeight + 2)
-                }
+                onTriggered: mbRoot.openLeftMenu(helpMenu, btnHelp)
+                onHoveredEntered: mbRoot.switchLeftMenuOnHover(helpMenu, btnHelp)
             }
         }
 
@@ -384,18 +410,28 @@ Window {
         }
     }
 
-    // ---- 复用组件：菜单栏文字按钮 / 图标按钮 / Mac 下拉菜单项 ----
-    component BarTextButton: Rectangle {
+    // ---- 复用组件：菜单栏文字按钮 / 图标按钮 / Mac 下拉菜单项（1:1 原版 .mb-item 全高 24px 热区 + 按下即开 + 仅打开/按下高亮） ----
+    component BarTextButton: Item {
         id: btb
         property string text: ""
         property bool boldText: false
         property bool active: false
         signal clicked()
+        signal triggered()
+        signal hoveredEntered()
 
-        height: 20
-        width: btbTxt.implicitWidth + 16
-        radius: 4
-        color: (btb.active || btbMouse.containsMouse) ? mbRoot.barPillColor : "transparent"
+        // 撑满整个 24px 菜单栏高度（屏幕顶边 Fitts's Law 零死区），左右 10px 内边距
+        height: mbRoot.barHeight
+        width: btbTxt.implicitWidth + 20
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: parent.width
+            height: 22
+            radius: 5
+            // 1:1 原版 .mb-item.open, .mb-item:active（悬停不高亮，只在打开或按下时亮起胶囊底色）
+            color: (btb.active || btbMouse.pressed) ? mbRoot.barPillColor : "transparent"
+        }
 
         Text {
             id: btbTxt
@@ -403,28 +439,40 @@ Window {
             text: btb.text
             color: mbRoot.barFg
             font.pixelSize: 13
-            font.weight: btb.boldText ? Font.DemiBold : Font.Normal
+            font.weight: btb.boldText ? Font.Bold : Font.Medium
         }
 
         MouseArea {
             id: btbMouse
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: btb.clicked()
+            cursorShape: Qt.ArrowCursor
+            onEntered: btb.hoveredEntered()
+            onPressed: {
+                btb.triggered()
+                btb.clicked()
+            }
         }
     }
 
-    component BarPillButton: Rectangle {
+    component BarPillButton: Item {
         id: bpb
         property bool active: false
         property alias content: bpbHolder.data
         signal clicked()
+        signal triggered()
+        signal hoveredEntered()
 
-        height: 20
-        width: 28
-        radius: 4
-        color: (bpb.active || bpbMouse.containsMouse) ? mbRoot.barPillColor : "transparent"
+        height: mbRoot.barHeight
+        width: 30
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: parent.width
+            height: 22
+            radius: 5
+            color: (bpb.active || bpbMouse.pressed) ? mbRoot.barPillColor : "transparent"
+        }
 
         Item {
             id: bpbHolder
@@ -437,8 +485,12 @@ Window {
             id: bpbMouse
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: bpb.clicked()
+            cursorShape: Qt.ArrowCursor
+            onEntered: bpb.hoveredEntered()
+            onPressed: {
+                bpb.triggered()
+                bpb.clicked()
+            }
         }
     }
 
@@ -448,19 +500,25 @@ Window {
         implicitHeight: visible ? 26 : 0
         leftPadding: 10
         rightPadding: 10
+        hoverEnabled: true
+
+        // 仅真实鼠标悬停时高亮蓝条（解决 Qt Menu currentIndex 粘滞导致蓝色选中一直残留的问题）
+        readonly property bool isHot: mmi.hovered && mmi.enabled
 
         contentItem: Text {
             text: mmi.text
             font.pixelSize: 13
-            color: mmi.highlighted
+            color: mmi.isHot
                    ? "#FFFFFF"
-                   : (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(0, 0, 0, 0.86))
+                   : (mmi.enabled
+                      ? (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(0, 0, 0, 0.86))
+                      : (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(0, 0, 0, 0.35)))
             verticalAlignment: Text.AlignVCenter
         }
 
         background: Rectangle {
             radius: 6
-            color: mmi.highlighted ? "#0A64D8" : "transparent"
+            color: mmi.isHot ? "#0A64D8" : "transparent"
         }
     }
 
@@ -474,6 +532,9 @@ Window {
 
     component MbMenu: Menu {
         padding: 5
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        onAboutToShow: currentIndex = -1
+        onClosed: currentIndex = -1
         background: Rectangle {
             implicitWidth: 214
             radius: 10

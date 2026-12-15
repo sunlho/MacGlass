@@ -70,6 +70,10 @@ private:
     QVariantList m_runningItems;
     QVariantList m_minimizedItems;
     QHash<QString, QVariantList> m_windowsByProcess;
+    QHash<QString, qint64> m_runningOrder;
+    qint64 m_runningSeq = 0;
+    QHash<quint64, qint64> m_minOrder;
+    qint64 m_minSeq = 0;
     qint64 m_recycleCount = 0;
     bool m_foregroundFullscreen = false;
     QString m_lastFingerprint;

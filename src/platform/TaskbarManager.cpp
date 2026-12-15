@@ -1,4 +1,10 @@
 #include "platform/TaskbarManager.h"
+#include "core/AppConfig.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -71,20 +77,67 @@ void setTaskbarAutoHide(bool on)
     SHAppBarMessage(ABM_SETSTATE, &abd);
 }
 
-void setAllTaskbarsVisible(bool visible)
+void setAllTaskbarsVisible(bool visible, bool sync = false)
 {
     const int cmd = visible ? SW_SHOW : SW_HIDE;
-    if (HWND mainBar = FindWindowW(L"Shell_TrayWnd", nullptr)) {
-        if (visible || IsWindowVisible(mainBar)) {
-            ShowWindowAsync(mainBar, cmd);
+    auto apply = [cmd, visible, sync](HWND h) {
+        if (!h) {
+            return;
         }
-    }
+        if (visible || IsWindowVisible(h)) {
+            if (sync) {
+                ShowWindow(h, cmd);
+            } else {
+                ShowWindowAsync(h, cmd);
+            }
+        }
+    };
+    apply(FindWindowW(L"Shell_TrayWnd", nullptr));
     HWND secBar = nullptr;
     while ((secBar = FindWindowExW(nullptr, secBar, L"Shell_SecondaryTrayWnd", nullptr)) != nullptr) {
-        if (visible || IsWindowVisible(secBar)) {
-            ShowWindowAsync(secBar, cmd);
-        }
+        apply(secBar);
     }
+}
+
+QString taskbarStateFilePath()
+{
+    return QDir(macglass::AppConfig().userDataDir()).filePath(QStringLiteral("taskbar-state.json"));
+}
+
+// 读取上次强杀残留的原始任务栏状态；如果文件不存在返回 false
+bool loadPersistedAutoHide(bool& outHadAutoHide)
+{
+    QFile f(taskbarStateFilePath());
+    if (!f.exists() || !f.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const auto doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) {
+        return false;
+    }
+    const auto obj = doc.object();
+    if (!obj.contains(QStringLiteral("hadAutoHide"))) {
+        return false;
+    }
+    outHadAutoHide = obj.value(QStringLiteral("hadAutoHide")).toBool(false);
+    return true;
+}
+
+void savePersistedAutoHide(bool hadAutoHide)
+{
+    const QString path = taskbarStateFilePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QJsonObject obj;
+        obj.insert(QStringLiteral("hadAutoHide"), hadAutoHide);
+        f.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    }
+}
+
+void clearPersistedAutoHide()
+{
+    QFile::remove(taskbarStateFilePath());
 }
 
 } // namespace
@@ -230,14 +283,14 @@ void TaskbarManager::setHidden(bool hide)
     }
 #ifdef _WIN32
     if (hide) {
-        m_hadAutoHide = queryTaskbarAutoHide();
-        RECT wa{};
-        if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
-            m_savedLeft = wa.left;
-            m_savedTop = wa.top;
-            m_savedRight = wa.right;
-            m_savedBottom = wa.bottom;
-            m_hasSavedWorkArea = true;
+        // 如果存在上次强杀/崩溃残留的 taskbar-state.json，沿用里面记录的原始状态，
+        // 避免把上次残留的 ABS_AUTOHIDE=true 误当成用户原本开启了自动隐藏！
+        bool persistedAutoHide = false;
+        if (loadPersistedAutoHide(persistedAutoHide)) {
+            m_hadAutoHide = persistedAutoHide;
+        } else {
+            m_hadAutoHide = queryTaskbarAutoHide();
+            savePersistedAutoHide(m_hadAutoHide);
         }
 
         // 1:1 原版 win32-bridge.cs + win32-bridge-taskbarguard.cs：
@@ -246,7 +299,7 @@ void TaskbarManager::setHidden(bool hide)
             setTaskbarAutoHide(true);
         }
         startGuard();
-        setAllTaskbarsVisible(false);
+        setAllTaskbarsVisible(false, false);
 
         // 通过官方 SHAppBarMessage(ABE_TOP) 注册顶部 24 DIP 占位条，Explorer 自动把桌面图标网格与最大化窗口顶边下移到菜单栏正下方
         HDC hdc = GetDC(nullptr);
@@ -259,15 +312,12 @@ void TaskbarManager::setHidden(bool hide)
     } else {
         unregisterTopAppBar();
         stopGuard();
-        setAllTaskbarsVisible(true);
         if (!m_hadAutoHide) {
             setTaskbarAutoHide(false);
         }
-        if (m_hasSavedWorkArea) {
-            RECT orig{m_savedLeft, m_savedTop, m_savedRight, m_savedBottom};
-            SystemParametersInfoW(SPI_SETWORKAREA, 0, &orig, SPIF_SENDCHANGE);
-            m_hasSavedWorkArea = false;
-        }
+        setAllTaskbarsVisible(true, true);
+        clearPersistedAutoHide();
+        m_hasSavedWorkArea = false;
     }
 #endif
     m_hidden = hide;

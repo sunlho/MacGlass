@@ -104,10 +104,11 @@ Window {
     readonly property real maxMagExtraWidth: baseTile * (maxScale - 1.0) * 4.5 + 80
     readonly property real shellRestLeft: (width - restShellWidth) / 2
 
-    width: Math.min(screenW - 16, Math.max(640, Math.ceil(restShellWidth + maxMagExtraWidth)))
+    // 彻底锁死 OS 窗口宽度与 X 为整个屏幕宽度（透明区 100% 穿透），绝不在动画期间 Resize OS 窗口导致 SwapChain 重建、掉帧或两侧图标拉伸形变
+    width: screenW
     // 固定足够容纳悬停预览与下载堆栈的高度，绝不在开关弹窗时改 OS 窗口高度/Y（上方透明区由 hitTestTimer 自动穿透）
     height: Math.min(screenH - 48, 430)
-    x: Math.round(screenX + (screenW - width) / 2)
+    x: Math.round(screenX)
     y: Math.round(screenY + (settingsStore.hideWindowsTaskbar ? screenH : screenAvailH) - height - floatMargin)
     visible: true
     color: "transparent"
@@ -119,6 +120,45 @@ Window {
         syncDockModel(true)
         recomputeLayout()
         bootRevealTimer.start()
+    }
+
+    // ---- 1:1 原版 CSS cubic-bezier 求值器（精确复刻 dockSlotIn/Out & dockIconIn/Out） ----
+    function evalCubicBezier(t, p1x, p1y, p2x, p2y) {
+        if (t <= 0.0) return 0.0
+        if (t >= 1.0) return 1.0
+        // 牛顿迭代求解 x(u) = t
+        var cx = 3.0 * p1x
+        var bx = 3.0 * (p2x - p1x) - cx
+        var ax = 1.0 - cx - bx
+        var cy = 3.0 * p1y
+        var by = 3.0 * (p2y - p1y) - cy
+        var ay = 1.0 - cy - by
+        var u = t
+        for (var i = 0; i < 5; ++i) {
+            var x = ((ax * u + bx) * u + cx) * u - t
+            if (Math.abs(x) < 1e-4) break
+            var dx = (3.0 * ax * u + 2.0 * bx) * u + cx
+            if (Math.abs(dx) < 1e-5) break
+            u -= x / dx
+            u = Math.max(0.0, Math.min(1.0, u))
+        }
+        return ((ay * u + by) * u + cy) * u
+    }
+
+    function beginSlotLeave(idx, graceMs) {
+        if (idx < 0 || idx >= dockModel.count) return
+        var sl = dockModel.get(idx)
+        if (sl.leaving) return
+        var it = slotRepeater.itemAt(idx)
+        dockModel.setProperty(idx, "leaving", true)
+        dockModel.setProperty(idx, "leaveGraceUntil", graceMs > 0 ? (Date.now() + graceMs) : 0)
+        if (it) {
+            it.animType = "leave"
+            it.animElapsed = 0.0
+            it.leaveStartScale = Math.max(1.0, it.curScale)
+            it.leaveStartGrow = Math.max(0.05, it.slotGrow)
+        }
+        growAnimating = true
     }
 
     // ---- 将 DockController 三段数据原地 Diff 同步进 dockModel ----
@@ -238,7 +278,8 @@ Window {
             desiredMap[desired[i].slotKey] = desired[i]
         }
 
-        // 1. 标记已消失的槽位为 leaving（平滑收拢后再删除）
+        // 1. 标记已消失的槽位为 leaving（1:1 原版 dock-leave：280ms 缩小淡出 + 360ms 槽位收拢）
+        var nowMs = Date.now()
         for (var m = 0; m < dockModel.count; ++m) {
             var cur = dockModel.get(m)
             if (!desiredMap[cur.slotKey]) {
@@ -246,9 +287,7 @@ Window {
                     dockModel.remove(m)
                     --m
                 } else if (!cur.leaving) {
-                    dockModel.setProperty(m, "leaving", true)
-                    dockModel.setProperty(m, "targetGrow", 0.0)
-                    growAnimating = true
+                    beginSlotLeave(m, 0)
                 }
             }
         }
@@ -265,6 +304,14 @@ Window {
                 }
             }
             if (foundIdx >= 0) {
+                var existing = dockModel.get(foundIdx)
+                // 若正在主动点击还原的宽限期内（等待 Win32 刷新），不要打断正在播放的离开动画
+                if (existing.leaving && existing.leaveGraceUntil > nowMs) {
+                    while (insertCursor < dockModel.count && dockModel.get(insertCursor).leaving) {
+                        ++insertCursor
+                    }
+                    continue
+                }
                 if (foundIdx !== insertCursor) {
                     dockModel.move(foundIdx, insertCursor, 1)
                 }
@@ -278,14 +325,25 @@ Window {
                 dockModel.setProperty(insertCursor, "hwnd", item.hwnd)
                 if (dockModel.get(insertCursor).leaving) {
                     dockModel.setProperty(insertCursor, "leaving", false)
-                    dockModel.setProperty(insertCursor, "targetGrow", 1.0)
+                    dockModel.setProperty(insertCursor, "leaveGraceUntil", 0)
+                    var revIt = slotRepeater.itemAt(insertCursor)
+                    if (revIt) {
+                        revIt.animType = "enter"
+                        revIt.animElapsed = 0.0
+                    }
                     growAnimating = true
                 }
             } else {
-                var startGrow = (initial || !bootFinished) ? 1.0 : 0.01
+                var animateEnter = !initial && bootFinished
                 var rowObj = Object.assign({
-                    grow: startGrow,
-                    targetGrow: 1.0,
+                    grow: animateEnter ? 0.01 : 1.0,
+                    iconScaleMul: animateEnter ? 0.2 : 1.0,
+                    iconOpacity: animateEnter ? 0.0 : 1.0,
+                    animType: animateEnter ? "enter" : "none",
+                    animElapsed: 0.0,
+                    leaveStartScale: 1.0,
+                    leaveStartGrow: 1.0,
+                    leaveGraceUntil: 0,
                     leaving: false,
                     curX: 0.0,
                     curScale: 1.0,
@@ -293,7 +351,7 @@ Window {
                     dragOffset: 0.0
                 }, item)
                 dockModel.insert(insertCursor, rowObj)
-                if (startGrow < 1.0) {
+                if (animateEnter) {
                     growAnimating = true
                 }
             }
@@ -652,8 +710,10 @@ Window {
 
         for (var i = 0; i < n; ++i) {
             var sl = dockModel.get(i)
+            var it = slotRepeater.itemAt(i)
+            var g = it ? it.slotGrow : sl.grow
             var baseW = sl.isItem ? baseTile : dividerWidth
-            var effW = baseW * sl.grow
+            var effW = baseW * g
             restLefts[i] = xCursor
             effWs[i] = effW
             restCenters[i] = xCursor + effW / 2.0
@@ -673,14 +733,18 @@ Window {
 
         for (var j = 0; j < n; ++j) {
             var sl2 = dockModel.get(j)
+            var it2 = slotRepeater.itemAt(j)
             var s = 1.0
-            if (sl2.isItem && !sl2.leaving && A > 0.0 && M > 1.0) {
+            if (sl2.leaving) {
+                // 离开动画期间沿用点击瞬间的起始缩放，避免从鱼眼放大态突然跳回 1.0
+                s = it2 ? it2.leaveStartScale : 1.0
+            } else if (sl2.isItem && A > 0.0 && M > 1.0) {
                 var t = Math.abs(xr - restCenters[j]) / baseTile
                 if (t < magRange) {
                     s = 1.0 + (M - 1.0) * A * 0.5 * (1.0 + Math.cos(Math.PI * t / magRange))
                 }
             }
-            var ext = effWs[j] * s - effWs[j]
+            var ext = sl2.leaving ? 0.0 : (effWs[j] * s - effWs[j])
             scales[j] = s
             rawShifts[j] = cum + ext / 2.0
             cum += ext
@@ -706,10 +770,14 @@ Window {
                 }
             }
 
-            dockModel.setProperty(k, "curX", restLefts[k])
-            dockModel.setProperty(k, "curScale", scales[k])
-            dockModel.setProperty(k, "curShift", dx)
-            dockModel.setProperty(k, "dragOffset", dOff)
+            // 直接更新 delegate 属性（每帧 0 次 ListModel.setProperty，满帧 GPU 合成）
+            var it3 = slotRepeater.itemAt(k)
+            if (it3) {
+                it3.curX = restLefts[k]
+                it3.curScale = scales[k]
+                it3.curShift = dx
+                it3.dragOffset = dOff
+            }
 
             if (insideDock && sl3.isItem && !sl3.leaving && !contextMenu.visible && !dragActive) {
                 var curCenter = shellLeft + padX + restCenters[k] + dx
@@ -763,25 +831,50 @@ Window {
                 root.smoothX = root.pointerX
             }
 
-            // 步进增删槽位 grow (tau = 72ms)，平滑推开/收拢左右图标
+            // 1:1 原版 dockSlotIn/Out & dockIconIn/Out 贝塞尔动画驱动（直接写 delegate 属性，0 次 ListModel.setProperty）
             if (root.growAnimating) {
                 var stillGrowing = false
-                var growFactor = 1.0 - Math.exp(-dt / 72.0)
                 for (var i = dockModel.count - 1; i >= 0; --i) {
-                    var sl = dockModel.get(i)
-                    var g = sl.grow
-                    var tg = sl.targetGrow
-                    if (Math.abs(tg - g) > 0.005) {
-                        g += (tg - g) * growFactor
-                        if (Math.abs(tg - g) <= 0.005) {
-                            g = tg
+                    var it = slotRepeater.itemAt(i)
+                    if (!it) continue
+                    if (it.animType === "enter") {
+                        var elapsed = it.animElapsed + dt
+                        var pSlot = Math.min(1.0, elapsed / 420.0)
+                        var gIn = root.evalCubicBezier(pSlot, 0.22, 0.9, 0.3, 1.0)
+                        var scEase = root.evalCubicBezier(pSlot, 0.2, 0.9, 0.3, 1.12)
+                        var scIn = 0.2 + 0.8 * scEase
+                        var opIn = Math.min(1.0, pSlot / 0.6)
+                        it.animElapsed = elapsed
+                        it.slotGrow = gIn
+                        it.iconScaleMul = scIn
+                        it.iconOpacity = opIn
+                        if (pSlot >= 1.0) {
+                            it.animType = "none"
+                            it.slotGrow = 1.0
+                            it.iconScaleMul = 1.0
+                            it.iconOpacity = 1.0
                         } else {
                             stillGrowing = true
                         }
-                        dockModel.setProperty(i, "grow", g)
-                    }
-                    if (sl.leaving && g <= 0.02) {
-                        dockModel.remove(i)
+                    } else if (it.animType === "leave") {
+                        var elOut = it.animElapsed + dt
+                        var pSlotOut = Math.min(1.0, elOut / 360.0)
+                        var pIconOut = Math.min(1.0, elOut / 280.0)
+                        // dockSlotOut: 0.36s cubic-bezier(0.4, 0, 0.3, 1)
+                        var gOut = it.leaveStartGrow * (1.0 - root.evalCubicBezier(pSlotOut, 0.4, 0.0, 0.3, 1.0))
+                        // dockIconOut: 0.28s cubic-bezier(0.4, 0, 1, 1) scale 1->0.2, opacity 1->0
+                        var kIcon = root.evalCubicBezier(pIconOut, 0.4, 0.0, 1.0, 1.0)
+                        var scOut = 1.0 - 0.8 * kIcon
+                        var opOut = 1.0 - kIcon
+                        it.animElapsed = elOut
+                        it.slotGrow = Math.max(0.0, gOut)
+                        it.iconScaleMul = Math.max(0.2, scOut)
+                        it.iconOpacity = Math.max(0.0, opOut)
+                        if (pSlotOut >= 1.0) {
+                            dockModel.remove(i)
+                        } else {
+                            stillGrowing = true
+                        }
                     }
                 }
                 root.growAnimating = stillGrowing
@@ -946,25 +1039,37 @@ Window {
             }
         }
 
-        // 所有槽位（持久化 delegate，零重建抖动）
+        // 所有槽位（持久化 delegate，零重建抖动 + 每帧直写属性零 Model 信号风暴）
         Repeater {
+            id: slotRepeater
             model: dockModel
             delegate: Item {
                 id: slotItem
                 readonly property bool beingDragged: root.dragActive && model.kind === "pinned" && model.pinnedIdx === root.dragFromIndex
                 property real bounceOffset: 0
-                property real smoothDragOffset: model.dragOffset
+                property real curX: 0.0
+                property real curScale: 1.0
+                property real curShift: 0.0
+                property real dragOffset: 0.0
+                property real slotGrow: model.grow
+                property real iconScaleMul: model.iconScaleMul
+                property real iconOpacity: model.iconOpacity
+                property string animType: model.animType
+                property real animElapsed: 0.0
+                property real leaveStartScale: 1.0
+                property real leaveStartGrow: 1.0
+                property real smoothDragOffset: dragOffset
 
                 Behavior on smoothDragOffset {
                     NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
                 }
 
-                x: root.padX + model.curX
+                x: root.padX + slotItem.curX
                 y: root.padY
-                width: (model.isItem ? root.baseTile : root.dividerWidth) * model.grow
+                width: (model.isItem ? root.baseTile : root.dividerWidth) * slotItem.slotGrow
                 height: root.baseTile
 
-                transform: Translate { x: model.curShift + slotItem.smoothDragOffset }
+                transform: Translate { x: slotItem.curShift + slotItem.smoothDragOffset }
 
                 // 分隔线
                 Rectangle {
@@ -973,7 +1078,7 @@ Window {
                     y: root.baseTile * 0.045
                     width: 1
                     height: root.baseTile * 0.91
-                    opacity: model.grow
+                    opacity: slotItem.slotGrow
                     color: root.isDark ? Qt.rgba(1, 1, 1, 0.30) : Qt.rgba(0, 0, 0, 0.32)
                 }
 
@@ -986,8 +1091,8 @@ Window {
                     width: root.baseTile
                     height: root.baseTile
                     transformOrigin: Item.Bottom
-                    scale: model.curScale * model.grow
-                    opacity: slotItem.beingDragged ? 0.0 : model.grow
+                    scale: slotItem.curScale * slotItem.iconScaleMul
+                    opacity: slotItem.beingDragged ? 0.0 : slotItem.iconOpacity
 
                     Item {
                         id: iconWrap
@@ -1076,6 +1181,7 @@ Window {
                     MouseArea {
                         id: tileMouse
                         anchors.fill: parent
+                        enabled: !model.leaving
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: root.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
 
@@ -1161,9 +1267,15 @@ Window {
                                         bounceAnim.restart()
                                     }
                                     dockController.activatePinned(model.itemId, model.target, model.hwnd)
-                                } else if (model.kind === "running" || model.kind === "minimized") {
+                                } else if (model.kind === "running") {
                                     root.dlPopoverOpen = false
                                     dockController.activateWindow(model.hwnd)
+                                } else if (model.kind === "minimized") {
+                                    root.dlPopoverOpen = false
+                                    // 立即触发 1:1 原版 dock-leave 缩小淡出 + 槽位收拢动画（不等轮询）
+                                    var targetHwnd = model.hwnd
+                                    root.beginSlotLeave(index, 900)
+                                    dockController.activateWindow(targetHwnd)
                                 } else if (model.kind === "downloads") {
                                     var dlCenter = slotItem.mapToItem(root.contentItem, slotItem.width / 2, 0).x
                                     root.openDownloadsPopover(dlCenter)
@@ -1197,7 +1309,7 @@ Window {
                     radius: width / 2
                     x: (parent.width - width) / 2
                     y: root.baseTile + Math.round(root.baseTile * 0.02)
-                    opacity: model.grow
+                    opacity: slotItem.slotGrow
                     color: root.isDark ? Qt.rgba(1, 1, 1, 0.82) : Qt.rgba(0, 0, 0, 0.78)
                 }
 

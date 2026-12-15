@@ -38,6 +38,9 @@ QString friendlyAppName(const QString& procLower)
         {QStringLiteral("notepad"), QStringLiteral("备忘录")},
         {QStringLiteral("calculatorapp"), QStringLiteral("计算器")},
         {QStringLiteral("systemsettings"), QStringLiteral("系统设置")},
+        {QStringLiteral("taskmgr"), QStringLiteral("任务管理器")},
+        {QStringLiteral("regedit"), QStringLiteral("注册表编辑器")},
+        {QStringLiteral("mspaint"), QStringLiteral("画图")},
     };
     return kMap.value(procLower);
 }
@@ -133,12 +136,14 @@ void MenuBarController::refreshSystemState()
 {
     bool changed = false;
 #ifdef _WIN32
-    // 1. 当前前台应用名（忽略自身 MacGlass 窗口，避免点击菜单栏时名字闪成 MacGlass）
+    // 1. 当前前台应用名（忽略自身 MacGlass 窗口，但如果上次记住的窗口已关闭/隐藏/最小化则立刻回退为「桌面」）
     HWND fg = GetForegroundWindow();
+    bool updatedFg = false;
     if (fg && IsWindow(fg)) {
         DWORD pid = 0;
         GetWindowThreadProcessId(fg, &pid);
         if (pid != 0 && pid != GetCurrentProcessId()) {
+            updatedFg = true;
             wchar_t cls[96] = {};
             GetClassNameW(fg, cls, static_cast<int>(std::size(cls)));
             const QString clsStr = QString::fromWCharArray(cls);
@@ -159,6 +164,14 @@ void MenuBarController::refreshSystemState()
                 m_foregroundHwnd = nextHwnd;
                 changed = true;
             }
+        }
+    }
+    if (!updatedFg && m_foregroundHwnd != 0) {
+        HWND prevHwnd = reinterpret_cast<HWND>(static_cast<quintptr>(m_foregroundHwnd));
+        if (!IsWindow(prevHwnd) || !IsWindowVisible(prevHwnd) || IsIconic(prevHwnd)) {
+            m_foregroundAppName = QStringLiteral("桌面");
+            m_foregroundHwnd = 0;
+            changed = true;
         }
     }
 
