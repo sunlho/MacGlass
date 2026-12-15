@@ -334,7 +334,7 @@ void TaskbarManager::setHidden(bool hide)
         if (!m_hadAutoHide) {
             setTaskbarAutoHide(false);
         }
-        setAllTaskbarsVisible(true, true);
+        setAllTaskbarsVisible(true, false);
         clearPersistedAutoHide();
         m_hasSavedWorkArea = false;
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QVariantList>
 #include <QWindow>
 
 namespace macglass {
@@ -16,6 +17,8 @@ public:
     // 轮询全局鼠标位置并控制 Dock 透明留白区域自动穿透；返回鼠标是否在活跃热区内
     Q_INVOKABLE bool syncDockPointerHitTest(QWindow* window, qreal activeLeft, qreal activeTop,
                                             qreal activeRight, qreal activeBottom, bool forceInteractive);
+    // 多独立矩形热区穿透检测（如 Dock 本体 + 悬浮弹窗/扇形各行各自独立成块，中间及两侧空白 100% 穿透）
+    Q_INVOKABLE bool syncMultiRectHitTest(QWindow* window, const QVariantList& rects, bool forceInteractive);
     // 顶部菜单栏 + 灵动岛精准双矩形热区检测：只在 24px 菜单栏或灵动岛实际胶囊内拦截鼠标，其余区域（含灵动岛左下/右下）100% 穿透
     Q_INVOKABLE bool syncMenuBarHitTest(QWindow* window, qreal barHeight,
                                         qreal islLeft, qreal islTop, qreal islRight, qreal islBottom,

@@ -44,6 +44,7 @@ int main(int argc, char* argv[])
     macglass::Win32Window win32Window;
     macglass::TaskbarManager taskbarManager;
     macglass::TrayHost trayHost;
+    trayHost.setInterceptEnabled(settingsStore.hideWindowsTaskbar());
     trayHost.start();
     macglass::DockBlurOverlay dockBlur;
     macglass::WindowManager windowManager;

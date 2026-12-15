@@ -143,9 +143,9 @@ QByteArray builtinSvgData(const QString& key)
             "<linearGradient id='fb' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#63baf7'/><stop offset='1' stop-color='#3b97ea'/></linearGradient>"
             "<linearGradient id='ff' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#9cd8ff'/><stop offset='1' stop-color='#5db3f4'/></linearGradient>"
             "</defs>"
-            "<path d='M4 15.5a5 5 0 0 1 5-5h14.6a4 4 0 0 1 3 1.35L29.5 15H55a5 5 0 0 1 5 5v5H4z' fill='url(#fb)'/>"
-            "<rect x='4' y='19.5' width='56' height='38' rx='5' fill='url(#ff)'/>"
-            "<rect x='5' y='19.5' width='54' height='1.1' rx='0.5' fill='#ffffff' fill-opacity='0.55'/>"
+            "<path d='M0 11.5a5.5 5.5 0 0 1 5.5-5.5h16.5a4.5 4.5 0 0 1 3.4 1.55L29 11.2H58.5a5.5 5.5 0 0 1 5.5 5.5v6H0z' fill='url(#fb)'/>"
+            "<rect x='0' y='16.5' width='64' height='43.5' rx='6' fill='url(#ff)'/>"
+            "<rect x='1.5' y='16.5' width='61' height='1.2' rx='0.6' fill='#ffffff' fill-opacity='0.55'/>"
             "</svg>");
     }
     if (key == QLatin1String("downloads")) {
@@ -155,10 +155,11 @@ QByteArray builtinSvgData(const QString& key)
             "<linearGradient id='dfb' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#63baf7'/><stop offset='1' stop-color='#3b97ea'/></linearGradient>"
             "<linearGradient id='dff' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#9cd8ff'/><stop offset='1' stop-color='#5db3f4'/></linearGradient>"
             "</defs>"
-            "<path d='M4 15.5a5 5 0 0 1 5-5h14.6a4 4 0 0 1 3 1.35L29.5 15H55a5 5 0 0 1 5 5v5H4z' fill='url(#dfb)'/>"
-            "<rect x='4' y='19.5' width='56' height='38' rx='5' fill='url(#dff)'/>"
-            "<circle cx='32' cy='38.5' r='10.5' fill='none' stroke='#2f86d6' stroke-width='2.6'/>"
-            "<path d='M32 32.5v11.5M27 39.5l5 5 5-5' fill='none' stroke='#2f86d6' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/>"
+            "<path d='M0 11.5a5.5 5.5 0 0 1 5.5-5.5h16.5a4.5 4.5 0 0 1 3.4 1.55L29 11.2H58.5a5.5 5.5 0 0 1 5.5 5.5v6H0z' fill='url(#dfb)'/>"
+            "<rect x='0' y='16.5' width='64' height='43.5' rx='6' fill='url(#dff)'/>"
+            "<rect x='1.5' y='16.5' width='61' height='1.2' rx='0.6' fill='#ffffff' fill-opacity='0.55'/>"
+            "<circle cx='32' cy='38.5' r='12' fill='none' stroke='#2f86d6' stroke-width='2.9'/>"
+            "<path d='M32 31.8v13M26.2 39.6l5.8 5.8 5.8-5.8' fill='none' stroke='#2f86d6' stroke-width='2.9' stroke-linecap='round' stroke-linejoin='round'/>"
             "</svg>");
     }
     if (key == QLatin1String("trashEmpty") || key == QLatin1String("trashFull")) {

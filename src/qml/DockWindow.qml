@@ -658,20 +658,48 @@ Window {
             var magTop = root.height - root.padY - root.baseTile * (1.0 + (root.maxScale - 1.0) * root.layA) * 0.96
             var topBound = Math.min(dockShell.y, magTop) - 4
 
-            // 弹窗展开时把弹窗区域并入交互热区
-            if (root.winPopoverOpen) {
-                leftBound = Math.min(leftBound, winPopover.x - 6)
-                rightBound = Math.max(rightBound, winPopover.x + winPopover.width + 6)
-                topBound = Math.min(topBound, winPopover.y - 6)
+            // 多独立热区检测：Dock 本体、窗口预览面板、下载扇形各行各自成块，周围及左侧透明空白 100% 穿透
+            var hitRects = [{
+                left: leftBound,
+                top: topBound,
+                right: rightBound,
+                bottom: root.height + 2
+            }]
+
+            if (root.winPopoverOpen && winPopover.visible) {
+                hitRects.push({
+                    left: winPopover.x - 4,
+                    top: winPopover.y - 4,
+                    right: winPopover.x + winPopover.width + 4,
+                    bottom: winPopover.y + winPopover.height + 4
+                })
             }
-            if (root.dlPopoverOpen) {
-                leftBound = Math.min(leftBound, dlPopover.x - 6)
-                rightBound = Math.max(rightBound, dlPopover.x + dlPopover.width + 6)
-                topBound = Math.min(topBound, dlPopover.y - 6)
+            if (root.dlPopoverOpen && dlPopover.visible) {
+                for (var fi = 0; fi < dlFanRepeater.count; ++fi) {
+                    var rowIt = dlFanRepeater.itemAt(fi)
+                    if (!rowIt) continue
+                    hitRects.push({
+                        left: dlPopover.x + rowIt.x + rowIt.hitLeft,
+                        top: dlPopover.y + rowIt.y,
+                        right: dlPopover.x + rowIt.x + rowIt.hitRight,
+                        bottom: dlPopover.y + rowIt.y + rowIt.height
+                    })
+                }
+                hitRects.push({
+                    left: dlPopover.x + dlOpenMoreItem.x + openMorePill.x - 4,
+                    top: dlPopover.y + dlOpenMoreItem.y + openMorePill.y - 4,
+                    right: dlPopover.x + dlOpenMoreItem.x + openMorePill.x + openMorePill.width + 4,
+                    bottom: dlPopover.y + dlOpenMoreItem.y + openMorePill.y + openMorePill.height + 4
+                })
             }
 
-            var inside = win32Window.syncDockPointerHitTest(
-                root, leftBound, topBound, rightBound, root.height + 2, contextMenu.visible || root.dragActive)
+            var inside = win32Window.syncMultiRectHitTest(
+                root, hitRects, contextMenu.visible || root.dragActive)
+
+            // 展开下载扇形后，点击热区外部任意位置时穿透点击下层窗口并自动收起扇形
+            if (!inside && root.dlPopoverOpen && !dlFanOpenAnim.running && win32Window.isAnyMouseButtonDown()) {
+                root.closeDownloadsFan()
+            }
 
             var wantAutoHide = settingsStore.dockAutoHide
                 || (dockController.foregroundFullscreen && settingsStore.fullscreenAutoHide)
@@ -936,7 +964,7 @@ Window {
                 }
             }
             onPointChanged: {
-                if (root.autoHidden || root.dragActive) {
+                if (root.autoHidden || root.dragActive || root.dlPopoverOpen || contextMenu.visible) {
                     return
                 }
                 var px = point.position.x
@@ -1015,14 +1043,19 @@ Window {
                     return
                 }
                 var addedNames = []
+                var rejectedCount = 0
                 for (var i = 0; i < drop.urls.length; ++i) {
                     var name = dockController.pinDroppedPath(String(drop.urls[i]))
                     if (name && name.length > 0) {
                         addedNames.push(name)
+                    } else {
+                        ++rejectedCount
                     }
                 }
                 if (addedNames.length > 0) {
                     root.showBanner("已固定 " + addedNames.join("、"))
+                } else if (rejectedCount > 0) {
+                    root.showBanner("仅支持固定应用、快捷方式或文件夹")
                 }
             }
         }
@@ -1296,7 +1329,7 @@ Window {
                     height: width
                     radius: width / 2
                     x: (parent.width - width) / 2
-                    y: root.baseTile + Math.round(root.baseTile * 0.02)
+                    y: Math.round(root.baseTile * 0.90 + (root.baseTile * 0.10 + root.padY - height) * 0.45)
                     opacity: slotItem.slotGrow
                     color: root.isDark ? Qt.rgba(1, 1, 1, 0.82) : Qt.rgba(0, 0, 0, 0.78)
                 }
@@ -1450,6 +1483,7 @@ Window {
 
         // 每个文件沿微弯弧线从下载图标弹射展开
         Repeater {
+            id: dlFanRepeater
             model: root.dlStackItems
             delegate: Item {
                 id: fanRow
@@ -1458,6 +1492,8 @@ Window {
                 readonly property real arcOffsetX: -Math.pow(revIdx, 1.45) * 4.5 * p
                 readonly property real targetY: dlPopover.height - (revIdx + 1) * dlPopover.stepY - 4
                 readonly property real startY: dlPopover.height + 10
+                readonly property real hitLeft: nameBubble.x - 4
+                readonly property real hitRight: fanIconBox.x + fanIconBox.width + 4
 
                 width: dlPopover.width
                 height: 44
@@ -1552,6 +1588,7 @@ Window {
 
         // 扇形最顶端：「在资源管理器中打开 ↗」胶囊
         Item {
+            id: dlOpenMoreItem
             readonly property real p: root.dlFanProgress
             readonly property int topIdx: dlPopover.itemCount
             readonly property real targetY: dlPopover.height - (topIdx + 1) * dlPopover.stepY + 4
@@ -1741,7 +1778,11 @@ Window {
     Menu {
         id: contextMenu
         padding: 5
-        onAboutToShow: currentIndex = -1
+        onAboutToShow: {
+            currentIndex = -1
+            root.layTarget = 0.0
+            root.hoveredTooltip = ""
+        }
         onClosed: currentIndex = -1
 
         background: GlassSurface {

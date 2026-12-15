@@ -51,14 +51,24 @@ DockController::DockController(SettingsStore* settings, WindowManager* windowMan
         m_foregroundFullscreen = m_foregroundMonitor->fullscreenOrMaximized();
         m_gameFullscreen = m_foregroundMonitor->gameFullscreen();
     }
-    connect(m_settings, &SettingsStore::settingsChanged, this, [this]() {
-        if (m_taskbarManager && m_settings) {
-            m_taskbarManager->setHidden(m_settings->hideWindowsTaskbar());
+    auto syncTaskbarAndTray = [this]() {
+        if (!m_settings) {
+            return;
         }
-    });
-    if (m_taskbarManager && m_settings) {
-        m_taskbarManager->setHidden(m_settings->hideWindowsTaskbar());
-    }
+        const bool hideNative = m_settings->hideWindowsTaskbar();
+        if (!hideNative && m_trayHost) {
+            // 显示 Windows 原生任务栏前，先让假 Shell_TrayWnd 退让到底层，避免与 Win11 托盘溢出窗口死锁
+            m_trayHost->setInterceptEnabled(false);
+        }
+        if (m_taskbarManager) {
+            m_taskbarManager->setHidden(hideNative);
+        }
+        if (hideNative && m_trayHost) {
+            m_trayHost->setInterceptEnabled(true);
+        }
+    };
+    connect(m_settings, &SettingsStore::settingsChanged, this, syncTaskbarAndTray);
+    syncTaskbarAndTray();
 
     m_pollTimer.setInterval(1000);
     connect(&m_pollTimer, &QTimer::timeout, this, &DockController::refreshNow);
@@ -448,7 +458,20 @@ QString DockController::pinDroppedPath(const QString& rawPath)
 #endif
 
     QFileInfo targetFi(targetPath);
-    if (targetFi.suffix().compare(QLatin1String("exe"), Qt::CaseInsensitive) == 0) {
+    const QString ext = targetFi.suffix().toLower();
+    const bool isAllowedFile = targetFi.isDir()
+        || ext == QLatin1String("exe")
+        || ext == QLatin1String("lnk")
+        || ext == QLatin1String("bat")
+        || ext == QLatin1String("cmd")
+        || ext == QLatin1String("com")
+        || ext == QLatin1String("msc")
+        || ext == QLatin1String("appref-ms");
+    if (!isAllowedFile) {
+        return {};
+    }
+
+    if (ext == QLatin1String("exe")) {
         processMatch = targetFi.completeBaseName().toLower();
     }
     if (displayName.isEmpty()) {

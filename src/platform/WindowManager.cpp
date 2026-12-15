@@ -535,7 +535,11 @@ bool WindowManager::launchTarget(const QString& target) const
         return false;
     }
     const std::wstring wTarget = target.toStdWString();
-    HINSTANCE res = ShellExecuteW(nullptr, L"open", wTarget.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    // 优先传 nullptr 走系统默认动词，兼容 UWP 关联文件（如 .jpg/.jpeg 照片应用）与常规 .exe / 文件夹 / URI
+    HINSTANCE res = ShellExecuteW(nullptr, nullptr, wTarget.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<intptr_t>(res) <= 32) {
+        res = ShellExecuteW(nullptr, L"open", wTarget.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
     return reinterpret_cast<intptr_t>(res) > 32;
 #else
     Q_UNUSED(target);

@@ -256,14 +256,39 @@ void TrayHost::start()
     }
 
     m_lastExplorerTray = findExplorerShellTray(hwnd);
-    makeTopmost();
-
-    m_topmostTimer.start();
     m_housekeepTimer.start();
 
-    // 启动立刻广播 TaskbarCreated，让微信 4.x / QQ / 飞书 / Clash 重新上报托盘图标和真实回调消息
-    broadcastTaskbarCreated();
-    m_rebroadcastTimer.start(2000);
+    if (m_interceptEnabled) {
+        makeTopmost();
+        m_topmostTimer.start();
+        // 启动立刻广播 TaskbarCreated，让微信 4.x / QQ / 飞书 / Clash 重新上报托盘图标和真实回调消息
+        broadcastTaskbarCreated();
+        m_rebroadcastTimer.start(2000);
+    } else {
+        demoteFromTopmost();
+    }
+#endif
+}
+
+void TrayHost::setInterceptEnabled(bool enabled)
+{
+    if (m_interceptEnabled == enabled) {
+        return;
+    }
+    m_interceptEnabled = enabled;
+    if (!m_running) {
+        return;
+    }
+#ifdef _WIN32
+    if (enabled) {
+        makeTopmost();
+        m_topmostTimer.start();
+        m_rebroadcastTimer.start(800);
+    } else {
+        m_topmostTimer.stop();
+        m_rebroadcastTimer.stop();
+        demoteFromTopmost();
+    }
 #endif
 }
 
@@ -294,6 +319,20 @@ void TrayHost::makeTopmost()
 #ifdef _WIN32
     if (m_hwnd) {
         SetWindowPos(static_cast<HWND>(m_hwnd), HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+#endif
+}
+
+void TrayHost::demoteFromTopmost()
+{
+#ifdef _WIN32
+    if (m_hwnd) {
+        HWND h = static_cast<HWND>(m_hwnd);
+        // 先取消置顶再沉到底层，确保 FindWindowW(L"Shell_TrayWnd", nullptr) 永远优先命中真 Explorer 任务栏
+        SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 #endif
@@ -339,7 +378,7 @@ void TrayHost::scheduleFlush()
 void TrayHost::onTopmostTick()
 {
 #ifdef _WIN32
-    if (!m_hwnd) {
+    if (!m_hwnd || !m_interceptEnabled) {
         return;
     }
     if (FindWindowW(L"Shell_TrayWnd", nullptr) != static_cast<HWND>(m_hwnd)) {
@@ -353,7 +392,7 @@ void TrayHost::onTopmostTick()
 
 void TrayHost::onRebroadcastTick()
 {
-    if (!m_running) {
+    if (!m_running || !m_interceptEnabled) {
         return;
     }
     makeTopmost();
@@ -388,7 +427,7 @@ void TrayHost::onHousekeepTick()
     if (ex && ex != static_cast<HWND>(m_lastExplorerTray)) {
         const bool hadOld = (m_lastExplorerTray != nullptr);
         m_lastExplorerTray = ex;
-        if (hadOld) {
+        if (hadOld && m_interceptEnabled) {
             makeTopmost();
             m_rebroadcastTimer.start(1500);
         }
@@ -804,12 +843,22 @@ qintptr __stdcall TrayHost::wndProc(void* hwndPtr, unsigned int msg, quintptr wp
             }
 
             // 原样转发给资源管理器真任务栏，保证系统任务栏和 AppBar 完全正常工作
+            // 关键防死锁：若发送方就是 Explorer 进程自身（如 Win11 托盘溢出窗口交互），绝不反向同步 SendMessage 回去
             DWORD_PTR exRes = 0;
             bool forwarded = false;
             HWND ex = findExplorerShellTray(h);
             if (ex) {
-                if (SendMessageTimeoutW(ex, WM_COPYDATA, wp, lp, SMTO_ABORTIFHUNG, 3000, &exRes) != 0) {
-                    forwarded = true;
+                DWORD exPid = 0;
+                const DWORD exTid = GetWindowThreadProcessId(ex, &exPid);
+                HWND sender = reinterpret_cast<HWND>(wp);
+                DWORD senderPid = 0;
+                const DWORD senderTid = sender ? GetWindowThreadProcessId(sender, &senderPid) : 0;
+                const bool fromExplorer = (senderTid != 0 && senderTid == exTid)
+                    || (senderPid != 0 && senderPid == exPid);
+                if (!fromExplorer) {
+                    if (SendMessageTimeoutW(ex, WM_COPYDATA, wp, lp, SMTO_ABORTIFHUNG, 250, &exRes) != 0) {
+                        forwarded = true;
+                    }
                 }
             }
             if (kind == 1) {
@@ -835,7 +884,8 @@ qintptr __stdcall TrayHost::wndProc(void* hwndPtr, unsigned int msg, quintptr wp
             return 0;
         }
         if (g_trayHost->m_msgTaskbarCreated != 0 && msg == g_trayHost->m_msgTaskbarCreated) {
-            if (QDateTime::currentMSecsSinceEpoch() - g_trayHost->m_lastBroadcastMs > 5000) {
+            if (g_trayHost->m_interceptEnabled
+                && QDateTime::currentMSecsSinceEpoch() - g_trayHost->m_lastBroadcastMs > 5000) {
                 g_trayHost->makeTopmost();
                 g_trayHost->m_rebroadcastTimer.start(1500);
             }

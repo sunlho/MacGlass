@@ -43,6 +43,8 @@ public:
 
     void start();
     void stop();
+    // 控制是否置顶拦截 Shell_TrayWnd：显示 Windows 原生任务栏时必须退让，避免与 Win11 托盘溢出窗口死锁
+    void setInterceptEnabled(bool enabled);
 
     QVariantList icons() const { return m_qmlIcons; }
 
@@ -69,6 +71,7 @@ private slots:
 
 private:
     void makeTopmost();
+    void demoteFromTopmost();
     void broadcastTaskbarCreated();
     void scheduleFlush();
     bool handleTrayData(const void* data, int cb);
@@ -85,6 +88,7 @@ private:
     qint64 m_lastBroadcastMs = 0;
     quint64 m_seqCounter = 0;
     bool m_running = false;
+    bool m_interceptEnabled = true;
     bool m_flushPending = false;
 
     QHash<QString, TrayIconInfo> m_icons;

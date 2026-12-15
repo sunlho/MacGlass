@@ -2,6 +2,7 @@
 
 #include <QGuiApplication>
 #include <QScreen>
+#include <QVariantMap>
 #include <cmath>
 
 #ifdef _WIN32
@@ -168,6 +169,53 @@ bool Win32Window::syncDockPointerHitTest(QWindow* window, qreal activeLeft, qrea
     Q_UNUSED(activeTop);
     Q_UNUSED(activeRight);
     Q_UNUSED(activeBottom);
+    Q_UNUSED(forceInteractive);
+    return false;
+#endif
+}
+
+bool Win32Window::syncMultiRectHitTest(QWindow* window, const QVariantList& rects, bool forceInteractive)
+{
+#ifdef _WIN32
+    if (!window || !window->isVisible()) {
+        return false;
+    }
+    if (forceInteractive) {
+        setClickThrough(window, false);
+        return true;
+    }
+    HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (!hwnd) {
+        return false;
+    }
+
+    POINT pt{};
+    RECT rc{};
+    if (!GetCursorPos(&pt) || !GetWindowRect(hwnd, &rc)) {
+        return false;
+    }
+
+    const qreal dpr = window->devicePixelRatio();
+    const qreal localX = (pt.x - rc.left) / dpr;
+    const qreal localY = (pt.y - rc.top) / dpr;
+
+    bool inside = false;
+    for (const QVariant& item : rects) {
+        const QVariantMap r = item.toMap();
+        const qreal l = r.value(QStringLiteral("left")).toReal();
+        const qreal t = r.value(QStringLiteral("top")).toReal();
+        const qreal ri = r.value(QStringLiteral("right")).toReal();
+        const qreal b = r.value(QStringLiteral("bottom")).toReal();
+        if (localX >= l && localX <= ri && localY >= t && localY <= b) {
+            inside = true;
+            break;
+        }
+    }
+    setClickThrough(window, !inside);
+    return inside;
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(rects);
     Q_UNUSED(forceInteractive);
     return false;
 #endif
