@@ -624,8 +624,8 @@ Window {
         running: root.visible && !root.isExiting
         repeat: true
         onTriggered: {
-            // 多显示器底边跟随：鼠标碰到任意一块屏底边 6px 时自动切换屏幕
-            if (!root.dragActive && !contextMenu.visible && !root.anyPopoverOpen) {
+            // 多显示器底边跟随：鼠标碰到任意一块屏底边 6px 时自动切换屏幕（全屏游戏锁定时不跟随，防止游戏被切回桌面）
+            if (!root.dragActive && !contextMenu.visible && !root.anyPopoverOpen && !dockController.gameFullscreen) {
                 var edgeScr = win32Window.screenIndexAtBottomEdge(6)
                 if (edgeScr >= 0 && edgeScr !== root.activeScreenIndex && edgeScr < Qt.application.screens.length) {
                     root.activeScreenIndex = edgeScr
@@ -634,8 +634,8 @@ Window {
                 }
             }
 
-            // 自动隐藏状态下检测鼠标是否碰到当前屏幕最底边 6px
-            if (root.autoHidden && !root.dragActive) {
+            // 自动隐藏状态下检测鼠标是否碰到当前屏幕最底边 6px（全屏游戏锁定时不弹出）
+            if (root.autoHidden && !root.dragActive && !dockController.gameFullscreen) {
                 if (win32Window.isCursorAtBottomEdge(root, 6)) {
                     edgeHideTimer.stop()
                     root.edgeRevealed = true

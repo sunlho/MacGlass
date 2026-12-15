@@ -283,7 +283,8 @@ AppIconProvider::ShapeAnalysis AppIconProvider::analyzeIconImage(const QImage& i
     for (int y = 0; y < N; ++y) {
         const auto* row = reinterpret_cast<const QRgb*>(sample.constScanLine(y));
         for (int x = 0; x < N; ++x) {
-            if (qAlpha(row[x]) > 200) {
+            // 与原版 dock.js classifyIcon() 一致：找外接框用 alpha > 24（包含抗锯齿/阴影）
+            if (qAlpha(row[x]) > 24) {
                 if (x < minX) minX = x;
                 if (x > maxX) maxX = x;
                 if (y < minY) minY = y;
@@ -298,6 +299,30 @@ AppIconProvider::ShapeAnalysis AppIconProvider::analyzeIconImage(const QImage& i
     const int bh = maxY - minY + 1;
     if (bh < bw - 3 || bh > bw + 9) {
         return res; // 非方形 -> jail
+    }
+
+    // 若高度明显大于宽度（bh > bw + 2），检查超出正方形底边（y >= minY + bw）的区域：
+    // 真正的“圆角方块 + 底部柔和投影”超出部分仅含半透明阴影；
+    // 若超出部分包含明显不透明本体（如火绒盾牌底尖等竖长轮廓），则绝不可按 bw×bw 裁切 -> jail
+    if (bh > bw + 2) {
+        int extraOpaque = 0;
+        int extraOpaqueRows = 0;
+        for (int y = minY + bw; y <= maxY; ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(sample.constScanLine(y));
+            int rowOpaque = 0;
+            for (int x = minX; x <= maxX; ++x) {
+                if (qAlpha(row[x]) > 200) {
+                    ++rowOpaque;
+                }
+            }
+            if (rowOpaque > 0) {
+                ++extraOpaqueRows;
+                extraOpaque += rowOpaque;
+            }
+        }
+        if (extraOpaqueRows > 2 || extraOpaque > bw / 2) {
+            return res;
+        }
     }
 
     int opaque = 0;
@@ -349,7 +374,8 @@ AppIconProvider::IconShapeKind AppIconProvider::classifyExeIcon(const QString& e
             return *it;
         }
     }
-    const QImage raw = extractRawExeIcon(exePath, 64);
+    // 与 Dock 请求的 256px 原图保持一致，避免 64px 与 256px 图标资源形态判定不一致
+    const QImage raw = extractRawExeIcon(exePath, 256);
     const IconShapeKind kind = analyzeIconImage(raw).kind;
     {
         QMutexLocker lock(&shapeMutex);

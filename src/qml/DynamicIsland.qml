@@ -56,7 +56,6 @@ Item {
     readonly property real boxH: capsule.height
     readonly property bool isInteractiveOpen: expanded || dragHovering
 
-    anchors.top: parent.top
     anchors.horizontalCenter: parent.horizontalCenter
     width: 480
     height: 260

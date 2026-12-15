@@ -7,15 +7,18 @@ Window {
 
     readonly property int barHeight: 24
     readonly property bool isDark: settingsStore.themeMode !== "light"
-    // 方案 A：工作区顶边已留出 24 DIP，普通最大化窗口紧贴菜单栏下方（菜单栏常驻且用实底），仅真全屏（F11/游戏）自动收起
-    readonly property bool coverMode: menuBarController.trueFullscreen
-    readonly property bool solidBar: (dockController.foregroundFullscreen || coverMode) && !barAutoHidden
+    // 配合顶部 24 DIP AppBar 占位：普通最大化窗口紧贴菜单栏下方（菜单栏常驻并切换实底），仅真全屏（F11/视频/游戏）自动向上收起
+    readonly property bool coverMode: settingsStore.fullscreenAutoHide && menuBarController.trueFullscreen
+    readonly property bool edgeLocked: menuBarController.gameFullscreen
+    readonly property bool solidBar: (menuBarController.foregroundMaximized || dockController.foregroundFullscreen || coverMode) && !barAutoHidden
     readonly property color barFg: (solidBar && !isDark) ? Qt.rgba(0, 0, 0, 0.86) : Qt.rgba(1, 1, 1, 0.96)
     readonly property color barPillColor: (solidBar && !isDark) ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.22)
 
     property bool barAutoHidden: false
     property bool topEdgeRevealed: false
     property real barSlideY: -barHeight - 4
+    // 全屏隐藏菜单栏时，若灵动岛有通知/HUD/交互展开，仅灵动岛垂出（菜单栏保持隐藏）
+    readonly property bool islandPeek: barAutoHidden && (islandController.alertVisible || islandController.hudVisible || dynamicIsland.isInteractiveOpen)
     property bool aboutOpen: false
     property bool quickCcOpen: false
     property bool memPopoverOpen: false
@@ -113,14 +116,41 @@ Window {
     Connections {
         target: menuBarController
         function onStateChanged() {
-            if (!menuBarController.trueFullscreen) {
+            if (!mbRoot.coverMode || menuBarController.gameFullscreen) {
                 mbRoot.topEdgeRevealed = false
+                topEdgeDwellTimer.stop()
             }
             mbRoot.updateBarAutoHide()
         }
         function onRequestAppQuit() {
             barSlideInAnim.stop()
             barSlideOutAnim.start()
+        }
+    }
+
+    Connections {
+        target: settingsStore
+        function onSettingsChanged() {
+            if (!mbRoot.coverMode) {
+                mbRoot.topEdgeRevealed = false
+                topEdgeDwellTimer.stop()
+            }
+            mbRoot.updateBarAutoHide()
+        }
+    }
+
+    // 1:1 原版 450ms 顶边停稳唤出：避免点击浏览器标签页或截图从顶边扫过时误触弹出菜单栏
+    Timer {
+        id: topEdgeDwellTimer
+        interval: 450
+        repeat: false
+        onTriggered: {
+            if (mbRoot.coverMode && mbRoot.barAutoHidden && !mbRoot.edgeLocked
+                && win32Window.isCursorAtTopEdge(mbRoot, 2)) {
+                topHideTimer.stop()
+                mbRoot.topEdgeRevealed = true
+                mbRoot.updateBarAutoHide()
+            }
         }
     }
 
@@ -132,15 +162,28 @@ Window {
         repeat: true
         onTriggered: {
             if (mbRoot.coverMode && mbRoot.barAutoHidden) {
-                if (win32Window.isCursorAtTopEdge(mbRoot, 4)) {
-                    topHideTimer.stop()
-                    mbRoot.topEdgeRevealed = true
-                    mbRoot.updateBarAutoHide()
+                if (!mbRoot.edgeLocked && win32Window.isCursorAtTopEdge(mbRoot, 2)) {
+                    if (!topEdgeDwellTimer.running) {
+                        topEdgeDwellTimer.start()
+                    }
+                } else {
+                    topEdgeDwellTimer.stop()
                 }
+            } else {
+                topEdgeDwellTimer.stop()
             }
 
             if (mbRoot.barAutoHidden && mbRoot.barSlideY < -mbRoot.barHeight * 0.6 && !mbRoot.anyMenuOpen) {
-                win32Window.setClickThrough(mbRoot, true)
+                if (mbRoot.islandPeek) {
+                    // 全屏期间灵动岛弹出通知/HUD：仅灵动岛胶囊范围可点击（例如点开微信通知），顶部其余区 100% 穿透
+                    var pLeft = dynamicIsland.x + dynamicIsland.boxX
+                    var pTop = dynamicIsland.y + dynamicIsland.boxY
+                    var pRight = pLeft + dynamicIsland.boxW
+                    var pBottom = pTop + dynamicIsland.boxH
+                    win32Window.syncMenuBarHitTest(mbRoot, 0, pLeft, pTop, pRight, pBottom, false)
+                } else {
+                    win32Window.setClickThrough(mbRoot, true)
+                }
                 return
             }
 
@@ -199,11 +242,14 @@ Window {
         onClicked: mbRoot.closeAllPopovers()
     }
 
-    // ---- 灵动岛（位于顶部正中央，共享菜单栏顶层窗口） ----
+    // ---- 灵动岛（位于顶部正中央，共享菜单栏顶层窗口；全屏隐藏时彻底滑出顶部不留黑边，有通知/HUD 时仅灵动岛垂出） ----
     DynamicIsland {
         id: dynamicIsland
         z: 40
-        y: mbRoot.barSlideY
+        y: (mbRoot.barAutoHidden && !mbRoot.islandPeek) ? (-Math.max(40, dynamicIsland.boxH) - 16) : (mbRoot.islandPeek ? 0 : mbRoot.barSlideY)
+        opacity: (mbRoot.barAutoHidden && !mbRoot.islandPeek) ? 0.0 : 1.0
+        Behavior on y { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 180 } }
     }
 
     // ---- 顶部 24px 菜单栏主体 ----
@@ -213,6 +259,8 @@ Window {
         y: mbRoot.barSlideY
         width: parent.width
         height: mbRoot.barHeight
+        opacity: mbRoot.barAutoHidden ? 0.0 : 1.0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
 
         // 默认透明浮于壁纸；覆盖最大化窗口时切换为不透明实底（原版 --bar-solid）
         Rectangle {

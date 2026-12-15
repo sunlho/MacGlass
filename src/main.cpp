@@ -12,6 +12,7 @@
 #include "modules/menubar/MenuBarController.h"
 #include "platform/AppIconProvider.h"
 #include "platform/DockBlurOverlay.h"
+#include "platform/ForegroundMonitor.h"
 #include "platform/NotificationListener.h"
 #include "platform/TaskbarManager.h"
 #include "platform/TrayHost.h"
@@ -46,15 +47,18 @@ int main(int argc, char* argv[])
     trayHost.start();
     macglass::DockBlurOverlay dockBlur;
     macglass::WindowManager windowManager;
-    macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager, &trayHost);
+    macglass::ForegroundMonitor foregroundMonitor;
+    foregroundMonitor.start();
+    macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager, &trayHost, &foregroundMonitor);
     macglass::IslandController islandController(config.smtcScriptPath(), &windowManager, &trayHost);
     macglass::NotificationListener notificationListener;
     QObject::connect(&notificationListener, &macglass::NotificationListener::notificationArrived,
                      &islandController, &macglass::IslandController::pushSystemNotification);
     notificationListener.start();
-    macglass::MenuBarController menuBarController(&windowManager);
+    macglass::MenuBarController menuBarController(&windowManager, &foregroundMonitor);
 
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager, [&taskbarManager, &trayHost, &dockBlur]() {
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager, [&taskbarManager, &trayHost, &dockBlur, &foregroundMonitor]() {
+        foregroundMonitor.stop();
         dockBlur.hide();
         trayHost.stop();
         taskbarManager.restore();
@@ -73,6 +77,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("dockBlur"), &dockBlur);
     engine.rootContext()->setContextProperty(QStringLiteral("taskbarManager"), &taskbarManager);
     engine.rootContext()->setContextProperty(QStringLiteral("trayHost"), &trayHost);
+    engine.rootContext()->setContextProperty(QStringLiteral("foregroundMonitor"), &foregroundMonitor);
     engine.rootContext()->setContextProperty(QStringLiteral("dockController"), &dockController);
     engine.rootContext()->setContextProperty(QStringLiteral("islandController"), &islandController);
     engine.rootContext()->setContextProperty(QStringLiteral("menuBarController"), &menuBarController);

@@ -25,16 +25,31 @@ namespace macglass {
 
 DockController::DockController(SettingsStore* settings, WindowManager* windowManager,
                                TaskbarManager* taskbarManager, TrayHost* trayHost,
+                               ForegroundMonitor* foregroundMonitor,
                                QObject* parent)
     : QObject(parent)
     , m_settings(settings)
     , m_windowManager(windowManager)
     , m_taskbarManager(taskbarManager)
     , m_trayHost(trayHost)
+    , m_foregroundMonitor(foregroundMonitor)
 {
     connect(m_settings, &SettingsStore::pinnedAppsChanged, this, &DockController::refreshNow);
     if (m_trayHost) {
         connect(m_trayHost, &TrayHost::iconsChanged, this, &DockController::refreshNow);
+    }
+    if (m_foregroundMonitor) {
+        connect(m_foregroundMonitor, &ForegroundMonitor::stateChanged, this, [this]() {
+            const bool fs = m_foregroundMonitor->fullscreenOrMaximized();
+            const bool gfs = m_foregroundMonitor->gameFullscreen();
+            if (fs != m_foregroundFullscreen || gfs != m_gameFullscreen) {
+                m_foregroundFullscreen = fs;
+                m_gameFullscreen = gfs;
+                emit foregroundFullscreenChanged();
+            }
+        });
+        m_foregroundFullscreen = m_foregroundMonitor->fullscreenOrMaximized();
+        m_gameFullscreen = m_foregroundMonitor->gameFullscreen();
     }
     connect(m_settings, &SettingsStore::settingsChanged, this, [this]() {
         if (m_taskbarManager && m_settings) {
@@ -305,10 +320,12 @@ void DockController::refreshNow()
         emit recycleCountChanged();
     }
 
-    const bool fs = m_windowManager->isForegroundFullscreen();
-    if (fs != m_foregroundFullscreen) {
-        m_foregroundFullscreen = fs;
-        emit foregroundFullscreenChanged();
+    if (!m_foregroundMonitor) {
+        const bool fs = m_windowManager->isForegroundFullscreen();
+        if (fs != m_foregroundFullscreen) {
+            m_foregroundFullscreen = fs;
+            emit foregroundFullscreenChanged();
+        }
     }
 }
 

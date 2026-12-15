@@ -12,6 +12,8 @@ qt_add_executable(MacGlass WIN32
     platform/AppIconProvider.cpp
     platform/DockBlurOverlay.h
     platform/DockBlurOverlay.cpp
+    platform/ForegroundMonitor.h
+    platform/ForegroundMonitor.cpp
     platform/NotificationListener.h
     platform/NotificationListener.cpp
     platform/TaskbarManager.h

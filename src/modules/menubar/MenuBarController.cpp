@@ -73,21 +73,57 @@ void sendCtrlKey(BYTE vk)
 
 } // namespace
 
-MenuBarController::MenuBarController(WindowManager* windowManager, QObject* parent)
+MenuBarController::MenuBarController(WindowManager* windowManager,
+                                     ForegroundMonitor* foregroundMonitor,
+                                     QObject* parent)
     : QObject(parent)
     , m_windowManager(windowManager)
+    , m_foregroundMonitor(foregroundMonitor)
 {
     loadHardwareInfo();
+    if (m_foregroundMonitor) {
+        connect(m_foregroundMonitor, &ForegroundMonitor::stateChanged,
+                this, &MenuBarController::syncForegroundState);
+        syncForegroundState();
+    }
     refreshSystemState();
     refreshClock();
 
-    m_pollTimer.setInterval(600);
+    m_pollTimer.setInterval(1500);
     connect(&m_pollTimer, &QTimer::timeout, this, &MenuBarController::refreshSystemState);
     m_pollTimer.start();
 
     m_clockTimer.setInterval(1000);
     connect(&m_clockTimer, &QTimer::timeout, this, &MenuBarController::refreshClock);
     m_clockTimer.start();
+}
+
+void MenuBarController::syncForegroundState()
+{
+    if (!m_foregroundMonitor) {
+        return;
+    }
+    bool changed = false;
+    const QString nextName = m_foregroundMonitor->foregroundAppName();
+    const quint64 nextHwnd = m_foregroundMonitor->foregroundHwnd();
+    const bool nextTrueFs = m_foregroundMonitor->trueFullscreen();
+    const bool nextGameFs = m_foregroundMonitor->gameFullscreen();
+    const bool nextMax = m_foregroundMonitor->foregroundMaximized();
+
+    if (nextName != m_foregroundAppName || nextHwnd != m_foregroundHwnd) {
+        m_foregroundAppName = nextName;
+        m_foregroundHwnd = nextHwnd;
+        changed = true;
+    }
+    if (nextTrueFs != m_trueFullscreen || nextGameFs != m_gameFullscreen || nextMax != m_foregroundMaximized) {
+        m_trueFullscreen = nextTrueFs;
+        m_gameFullscreen = nextGameFs;
+        m_foregroundMaximized = nextMax;
+        changed = true;
+    }
+    if (changed) {
+        emit stateChanged();
+    }
 }
 
 void MenuBarController::loadHardwareInfo()
@@ -136,41 +172,48 @@ void MenuBarController::refreshSystemState()
 {
     bool changed = false;
 #ifdef _WIN32
-    // 1. 当前前台应用名（忽略自身 MacGlass 窗口，但如果上次记住的窗口已关闭/隐藏/最小化则立刻回退为「桌面」）
-    HWND fg = GetForegroundWindow();
-    bool updatedFg = false;
-    if (fg && IsWindow(fg)) {
-        DWORD pid = 0;
-        GetWindowThreadProcessId(fg, &pid);
-        if (pid != 0 && pid != GetCurrentProcessId()) {
-            updatedFg = true;
-            wchar_t cls[96] = {};
-            GetClassNameW(fg, cls, static_cast<int>(std::size(cls)));
-            const QString clsStr = QString::fromWCharArray(cls);
-            QString nextName = QStringLiteral("桌面");
-            quint64 nextHwnd = 0;
+    // 若未注入 ForegroundMonitor 则退回到轮询检测
+    if (!m_foregroundMonitor) {
+        HWND fg = GetForegroundWindow();
+        bool updatedFg = false;
+        if (fg && IsWindow(fg)) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(fg, &pid);
+            if (pid != 0 && pid != GetCurrentProcessId()) {
+                updatedFg = true;
+                wchar_t cls[96] = {};
+                GetClassNameW(fg, cls, static_cast<int>(std::size(cls)));
+                const QString clsStr = QString::fromWCharArray(cls);
+                QString nextName = QStringLiteral("桌面");
+                quint64 nextHwnd = 0;
 
-            if (clsStr != QLatin1String("Progman") && clsStr != QLatin1String("WorkerW")
-                && clsStr != QLatin1String("Shell_TrayWnd") && clsStr != QLatin1String("Shell_SecondaryTrayWnd")) {
-                const QString exe = queryExePathForPid(pid);
-                const QString base = QFileInfo(exe).completeBaseName();
-                const QString friendly = friendlyAppName(base.toLower());
-                nextName = friendly.isEmpty() ? (base.isEmpty() ? QStringLiteral("桌面") : base) : friendly;
-                nextHwnd = reinterpret_cast<quint64>(fg);
+                if (clsStr != QLatin1String("Progman") && clsStr != QLatin1String("WorkerW")
+                    && clsStr != QLatin1String("Shell_TrayWnd") && clsStr != QLatin1String("Shell_SecondaryTrayWnd")) {
+                    const QString exe = queryExePathForPid(pid);
+                    const QString base = QFileInfo(exe).completeBaseName();
+                    const QString friendly = friendlyAppName(base.toLower());
+                    nextName = friendly.isEmpty() ? (base.isEmpty() ? QStringLiteral("桌面") : base) : friendly;
+                    nextHwnd = reinterpret_cast<quint64>(fg);
+                }
+
+                if (nextName != m_foregroundAppName || nextHwnd != m_foregroundHwnd) {
+                    m_foregroundAppName = nextName;
+                    m_foregroundHwnd = nextHwnd;
+                    changed = true;
+                }
             }
-
-            if (nextName != m_foregroundAppName || nextHwnd != m_foregroundHwnd) {
-                m_foregroundAppName = nextName;
-                m_foregroundHwnd = nextHwnd;
+        }
+        if (!updatedFg && m_foregroundHwnd != 0) {
+            HWND prevHwnd = reinterpret_cast<HWND>(static_cast<quintptr>(m_foregroundHwnd));
+            if (!IsWindow(prevHwnd) || !IsWindowVisible(prevHwnd) || IsIconic(prevHwnd)) {
+                m_foregroundAppName = QStringLiteral("桌面");
+                m_foregroundHwnd = 0;
                 changed = true;
             }
         }
-    }
-    if (!updatedFg && m_foregroundHwnd != 0) {
-        HWND prevHwnd = reinterpret_cast<HWND>(static_cast<quintptr>(m_foregroundHwnd));
-        if (!IsWindow(prevHwnd) || !IsWindowVisible(prevHwnd) || IsIconic(prevHwnd)) {
-            m_foregroundAppName = QStringLiteral("桌面");
-            m_foregroundHwnd = 0;
+        const bool tfs = m_windowManager ? m_windowManager->isForegroundTrueFullscreen() : false;
+        if (tfs != m_trueFullscreen) {
+            m_trueFullscreen = tfs;
             changed = true;
         }
     }
@@ -205,11 +248,6 @@ void MenuBarController::refreshSystemState()
             m_batteryCharging = charging;
             changed = true;
         }
-    }
-    const bool tfs = m_windowManager ? m_windowManager->isForegroundTrueFullscreen() : false;
-    if (tfs != m_trueFullscreen) {
-        m_trueFullscreen = tfs;
-        changed = true;
     }
 #endif
     if (changed) {

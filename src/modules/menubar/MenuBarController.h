@@ -4,6 +4,7 @@
 #include <QString>
 #include <QTimer>
 
+#include "platform/ForegroundMonitor.h"
 #include "platform/WindowManager.h"
 
 namespace macglass {
@@ -19,12 +20,16 @@ class MenuBarController : public QObject {
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY stateChanged)
     Q_PROPERTY(QString clockText READ clockText NOTIFY clockChanged)
     Q_PROPERTY(bool trueFullscreen READ trueFullscreen NOTIFY stateChanged)
+    Q_PROPERTY(bool gameFullscreen READ gameFullscreen NOTIFY stateChanged)
+    Q_PROPERTY(bool foregroundMaximized READ foregroundMaximized NOTIFY stateChanged)
     Q_PROPERTY(QString osVersionText READ osVersionText CONSTANT)
     Q_PROPERTY(QString cpuNameText READ cpuNameText CONSTANT)
     Q_PROPERTY(QString totalMemoryText READ totalMemoryText CONSTANT)
 
 public:
-    explicit MenuBarController(WindowManager* windowManager, QObject* parent = nullptr);
+    explicit MenuBarController(WindowManager* windowManager,
+                               ForegroundMonitor* foregroundMonitor = nullptr,
+                               QObject* parent = nullptr);
 
     QString foregroundAppName() const { return m_foregroundAppName; }
     quint64 foregroundHwnd() const { return m_foregroundHwnd; }
@@ -35,6 +40,8 @@ public:
     bool batteryCharging() const { return m_batteryCharging; }
     QString clockText() const { return m_clockText; }
     bool trueFullscreen() const { return m_trueFullscreen; }
+    bool gameFullscreen() const { return m_gameFullscreen; }
+    bool foregroundMaximized() const { return m_foregroundMaximized; }
     QString osVersionText() const { return m_osVersionText; }
     QString cpuNameText() const { return m_cpuNameText; }
     QString totalMemoryText() const { return m_totalMemoryText; }
@@ -57,11 +64,13 @@ signals:
     void requestAppQuit();
 
 private:
+    void syncForegroundState();
     void refreshSystemState();
     void refreshClock();
     void loadHardwareInfo();
 
     WindowManager* m_windowManager = nullptr;
+    ForegroundMonitor* m_foregroundMonitor = nullptr;
     QTimer m_pollTimer;
     QTimer m_clockTimer;
 
@@ -74,6 +83,8 @@ private:
     bool m_batteryCharging = false;
     QString m_clockText;
     bool m_trueFullscreen = false;
+    bool m_gameFullscreen = false;
+    bool m_foregroundMaximized = false;
 
     QString m_osVersionText;
     QString m_cpuNameText;

@@ -23,6 +23,7 @@ class SettingsStore : public QObject {
     Q_PROPERTY(bool dockAutoHide READ dockAutoHide WRITE setDockAutoHide NOTIFY settingsChanged)
     Q_PROPERTY(double dockHideDelay READ dockHideDelay WRITE setDockHideDelay NOTIFY settingsChanged)
     Q_PROPERTY(bool fullscreenAutoHide READ fullscreenAutoHide WRITE setFullscreenAutoHide NOTIFY settingsChanged)
+    Q_PROPERTY(bool maximizeCoversMenubar READ maximizeCoversMenubar WRITE setMaximizeCoversMenubar NOTIFY settingsChanged)
     Q_PROPERTY(bool hideWindowsTaskbar READ hideWindowsTaskbar WRITE setHideWindowsTaskbar NOTIFY settingsChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY settingsChanged)
 
@@ -38,6 +39,7 @@ public:
     bool dockAutoHide() const { return m_dockAutoHide; }
     double dockHideDelay() const { return m_dockHideDelay; }
     bool fullscreenAutoHide() const { return m_fullscreenAutoHide; }
+    bool maximizeCoversMenubar() const { return m_maximizeCoversMenubar; }
     bool hideWindowsTaskbar() const { return m_hideWindowsTaskbar; }
     QString themeMode() const { return m_themeMode; }
 
@@ -47,6 +49,7 @@ public:
     void setDockAutoHide(bool autoHide);
     void setDockHideDelay(double seconds);
     void setFullscreenAutoHide(bool enabled);
+    void setMaximizeCoversMenubar(bool enabled);
     void setHideWindowsTaskbar(bool hide);
     void setThemeMode(const QString& mode);
 
@@ -72,6 +75,7 @@ private:
     bool m_dockAutoHide = false;
     double m_dockHideDelay = 1.0;
     bool m_fullscreenAutoHide = true;
+    bool m_maximizeCoversMenubar = false;
     bool m_hideWindowsTaskbar = true;
     QString m_themeMode = QStringLiteral("dark");
     QVector<PinnedAppItem> m_pinnedApps;

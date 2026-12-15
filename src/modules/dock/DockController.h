@@ -5,6 +5,7 @@
 #include <QVariantList>
 
 #include "core/SettingsStore.h"
+#include "platform/ForegroundMonitor.h"
 #include "platform/TaskbarManager.h"
 #include "platform/TrayHost.h"
 #include "platform/WindowManager.h"
@@ -18,10 +19,12 @@ class DockController : public QObject {
     Q_PROPERTY(QVariantList minimizedItems READ minimizedItems NOTIFY dockItemsChanged)
     Q_PROPERTY(qint64 recycleCount READ recycleCount NOTIFY recycleCountChanged)
     Q_PROPERTY(bool foregroundFullscreen READ foregroundFullscreen NOTIFY foregroundFullscreenChanged)
+    Q_PROPERTY(bool gameFullscreen READ gameFullscreen NOTIFY foregroundFullscreenChanged)
 
 public:
     DockController(SettingsStore* settings, WindowManager* windowManager,
                    TaskbarManager* taskbarManager, TrayHost* trayHost = nullptr,
+                   ForegroundMonitor* foregroundMonitor = nullptr,
                    QObject* parent = nullptr);
 
     QVariantList pinnedItems() const { return m_pinnedItems; }
@@ -29,6 +32,7 @@ public:
     QVariantList minimizedItems() const { return m_minimizedItems; }
     qint64 recycleCount() const { return m_recycleCount; }
     bool foregroundFullscreen() const { return m_foregroundFullscreen; }
+    bool gameFullscreen() const { return m_gameFullscreen; }
 
     Q_INVOKABLE void refreshNow();
     Q_INVOKABLE void activatePinned(const QString& id, const QString& target, quint64 hwnd);
@@ -67,6 +71,7 @@ private:
     WindowManager* m_windowManager = nullptr;
     TaskbarManager* m_taskbarManager = nullptr;
     TrayHost* m_trayHost = nullptr;
+    ForegroundMonitor* m_foregroundMonitor = nullptr;
     QTimer m_pollTimer;
 
     QVariantList m_pinnedItems;
@@ -79,6 +84,7 @@ private:
     qint64 m_minSeq = 0;
     qint64 m_recycleCount = 0;
     bool m_foregroundFullscreen = false;
+    bool m_gameFullscreen = false;
     QString m_lastFingerprint;
     int m_thumbTickCounter = 0;
 };

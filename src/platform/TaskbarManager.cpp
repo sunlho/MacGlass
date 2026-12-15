@@ -320,7 +320,7 @@ void TaskbarManager::setHidden(bool hide)
         startGuard();
         setAllTaskbarsVisible(false, false);
 
-        // 通过官方 SHAppBarMessage(ABE_TOP) 注册顶部 24 DIP 占位条，Explorer 自动把桌面图标网格与最大化窗口顶边下移到菜单栏正下方
+        // 始终通过官方 SHAppBarMessage(ABE_TOP) 注册顶部 24 DIP 占位条，确保桌面图标网格不被顶部菜单栏遮挡
         HDC hdc = GetDC(nullptr);
         const int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
         if (hdc) {

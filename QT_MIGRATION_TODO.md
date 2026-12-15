@@ -77,7 +77,7 @@
 - [ ] **系统媒体控制（SMTC）**：用 C++/WinRT 直接读取正在播放曲目、封面与播放控制（替代 `services/smtc-reader.ps1`）
 - [x] **Windows 通知监听**：用纯 Qt6 SQLite 只读监听 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`，实时解析 Toast XML 并推送微信/QQ/飞书/系统通知到灵动岛（点击唤起对应窗口，零 PowerShell 依赖）
 - [x] **任务栏隐藏与恢复**：原生隐藏/保护 `Shell_TrayWnd` 与 `Shell_SecondaryTrayWnd`，退出时无条件还原（替代 `win32-bridge-hide.cs`、`taskbarguard.cs`）
-- [ ] **全屏与前台应用监测**：`SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` 实时感知前台窗口变化与全屏游戏/视频状态
+- [x] **全屏与前台应用监测** (`src/platform/ForegroundMonitor`)：`SetWinEventHook`（`EVENT_SYSTEM_FOREGROUND` / `EVENT_OBJECT_LOCATIONCHANGE` / `EVENT_SYSTEM_MINIMIZESTART..END` / `EVENT_OBJECT_DESTROY`）毫秒级实时感知前台切换与全屏状态；1:1 复刻原版 5 层全屏/游戏判定（`GetClipCursor`、可视边框、`ClientCoversMonitor`、`SHQueryUserNotificationState`、Owner 主窗追溯）；全屏自动隐藏顶部菜单栏与灵动岛（含 450ms 顶边停稳唤出、通知/HUD 仅灵动岛垂出、游戏全屏锁边防误触）
 
 ### 3.2 核心外壳 UI 模块
 - [x] **顶部菜单栏（MenuBar）**（基础完整版已上线，纯 Qt6/C++ 原生）：

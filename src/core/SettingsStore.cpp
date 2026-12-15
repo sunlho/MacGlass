@@ -79,6 +79,9 @@ void SettingsStore::load()
             if (s.contains("fullscreenAutoHide") && s["fullscreenAutoHide"].is_boolean()) {
                 m_fullscreenAutoHide = s["fullscreenAutoHide"].get<bool>();
             }
+            if (s.contains("maximizeCoversMenubar") && s["maximizeCoversMenubar"].is_boolean()) {
+                m_maximizeCoversMenubar = s["maximizeCoversMenubar"].get<bool>();
+            }
             if (s.contains("hideWindowsTaskbar") && s["hideWindowsTaskbar"].is_boolean()) {
                 m_hideWindowsTaskbar = s["hideWindowsTaskbar"].get<bool>();
             }
@@ -140,6 +143,7 @@ bool SettingsStore::save() const
     doc["settings"]["dockAutoHide"] = m_dockAutoHide;
     doc["settings"]["dockHideDelay"] = m_dockHideDelay;
     doc["settings"]["fullscreenAutoHide"] = m_fullscreenAutoHide;
+    doc["settings"]["maximizeCoversMenubar"] = m_maximizeCoversMenubar;
     doc["settings"]["hideWindowsTaskbar"] = m_hideWindowsTaskbar;
     doc["settings"]["themeMode"] = m_themeMode.toStdString();
 
@@ -223,6 +227,16 @@ void SettingsStore::setFullscreenAutoHide(bool enabled)
         return;
     }
     m_fullscreenAutoHide = enabled;
+    save();
+    emit settingsChanged();
+}
+
+void SettingsStore::setMaximizeCoversMenubar(bool enabled)
+{
+    if (m_maximizeCoversMenubar == enabled) {
+        return;
+    }
+    m_maximizeCoversMenubar = enabled;
     save();
     emit settingsChanged();
 }
