@@ -42,6 +42,9 @@ public:
     Q_INVOKABLE void closeWindow(quint64 hwnd);
     Q_INVOKABLE void pinRunningApp(const QString& name, const QString& processName, const QString& exePath);
     Q_INVOKABLE QString pinDroppedPath(const QString& localPath);
+    Q_INVOKABLE bool isPinnableDrop(const QStringList& rawUrls) const;
+    Q_INVOKABLE bool openFilesWithApp(const QString& target, const QString& exePath,
+                                      const QString& processName, const QStringList& rawUrls);
     Q_INVOKABLE void unpinApp(const QString& id);
     Q_INVOKABLE void reorderPinnedApp(int fromIndex, int toIndex);
     Q_INVOKABLE void resetDefaultPinnedApps();

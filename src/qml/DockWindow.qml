@@ -87,6 +87,8 @@ Window {
     property var ctxItem: null
 
     property bool externalDropHovered: false
+    property string dropTargetSlotKey: ""
+    property bool dropIsPinnable: false
 
     // ---- 悬停窗口预览卡片（winPopover）& 下载堆栈（dlPopover）状态 ----
     property bool winPopoverOpen: false
@@ -179,7 +181,7 @@ Window {
                 name: String(pinned[i].name || ""),
                 target: String(pinned[i].target || ""),
                 processName: String(pinned[i].processName || ""),
-                exePath: "",
+                exePath: String(pinned[i].exePath || ""),
                 iconUrl: String(pinned[i].iconUrl || ""),
                 thumbUrl: "",
                 useJail: Boolean(pinned[i].useJail),
@@ -238,7 +240,7 @@ Window {
                 name: String(minimized[k].name || ""),
                 target: "",
                 processName: String(minimized[k].processName || ""),
-                exePath: "",
+                exePath: String(minimized[k].exePath || ""),
                 iconUrl: String(minimized[k].iconUrl || ""),
                 thumbUrl: String(minimized[k].thumbUrl || ""),
                 useJail: Boolean(minimized[k].useJail),
@@ -319,6 +321,7 @@ Window {
                 dockModel.setProperty(insertCursor, "pinnedIdx", item.pinnedIdx)
                 dockModel.setProperty(insertCursor, "name", item.name)
                 dockModel.setProperty(insertCursor, "target", item.target)
+                dockModel.setProperty(insertCursor, "exePath", item.exePath)
                 dockModel.setProperty(insertCursor, "iconUrl", item.iconUrl)
                 dockModel.setProperty(insertCursor, "thumbUrl", item.thumbUrl)
                 dockModel.setProperty(insertCursor, "useJail", item.useJail)
@@ -1024,28 +1027,114 @@ Window {
             }
         }
 
-        // 支持从桌面/资源管理器直接拖入 .exe / .lnk 快捷方式 / 文件夹固定到程序坞
+        // 支持从桌面/资源管理器拖入：
+        // - .exe / .lnk / 文件夹 → 固定到程序坞
+        // - 普通文件拖到任意应用图标上 → 用该应用打开（macOS 原生体验）
         DropArea {
+            id: dockDropArea
             anchors.fill: dockSlab
+
+            function extractUrlList(urls) {
+                var out = []
+                if (!urls) return out
+                for (var i = 0; i < urls.length; ++i) {
+                    out.push(String(urls[i]))
+                }
+                return out
+            }
+
+            function findOpenTargetAt(dropX, dropY) {
+                var p = dockDropArea.mapToItem(dockShell, dropX, dropY)
+                for (var i = 0; i < dockModel.count; ++i) {
+                    var sl = dockModel.get(i)
+                    if (!sl.isItem || sl.leaving || sl.isVirtual) continue
+                    if (sl.kind !== "pinned" && sl.kind !== "running" && sl.kind !== "minimized") continue
+                    if (sl.iconUrl === "image://appicon/builtin/folder") continue
+                    if (sl.target === "ms-settings:" || sl.target === "calc") continue
+                    var it = slotRepeater.itemAt(i)
+                    if (!it) continue
+                    var leftX = it.x + it.curShift
+                    var rightX = leftX + it.width
+                    if (p.x >= leftX && p.x <= rightX) {
+                        return sl
+                    }
+                }
+                return null
+            }
+
+            function updateDropHover(drag) {
+                var urls = extractUrlList(drag.urls)
+                if (urls.length === 0) {
+                    root.externalDropHovered = false
+                    root.dropTargetSlotKey = ""
+                    return
+                }
+                if (root.dropIsPinnable) {
+                    root.externalDropHovered = true
+                    root.dropTargetSlotKey = ""
+                    root.showBanner("松手固定到程序坞")
+                    return
+                }
+                var hit = findOpenTargetAt(drag.x, drag.y)
+                if (hit) {
+                    root.externalDropHovered = false
+                    root.dropTargetSlotKey = hit.slotKey
+                    root.showBanner("用「" + hit.name + "」打开")
+                } else {
+                    root.externalDropHovered = false
+                    root.dropTargetSlotKey = ""
+                    root.showBanner("拖到应用图标上以打开")
+                }
+            }
+
             onEntered: function(drag) {
                 if (drag.hasUrls) {
                     drag.accept(Qt.CopyAction)
-                    root.externalDropHovered = true
-                    root.showBanner("松手固定到程序坞")
+                    var urls = extractUrlList(drag.urls)
+                    root.dropIsPinnable = dockController.isPinnableDrop(urls)
+                    updateDropHover(drag)
+                }
+            }
+            onPositionChanged: function(drag) {
+                if (drag.hasUrls) {
+                    updateDropHover(drag)
                 }
             }
             onExited: {
                 root.externalDropHovered = false
+                root.dropTargetSlotKey = ""
+                root.dropIsPinnable = false
             }
             onDropped: function(drop) {
+                var wasPinnable = root.dropIsPinnable
                 root.externalDropHovered = false
+                root.dropTargetSlotKey = ""
+                root.dropIsPinnable = false
                 if (!drop.hasUrls) {
                     return
                 }
+                var urls = extractUrlList(drop.urls)
+                if (urls.length === 0) {
+                    return
+                }
+
+                // 1. 普通文件拖到应用图标上 → 用该应用打开
+                if (!wasPinnable) {
+                    var hit = findOpenTargetAt(drop.x, drop.y)
+                    if (hit) {
+                        var ok = dockController.openFilesWithApp(hit.target, hit.exePath, hit.processName, urls)
+                        root.showBanner(ok ? ("已用「" + hit.name + "」打开") : ("无法用「" + hit.name + "」打开"))
+                    } else {
+                        root.showBanner("请将文件拖到应用图标上以打开")
+                    }
+                    return
+                }
+
+                // 2. 应用 / 快捷方式 / 文件夹 → 固定到程序坞
                 var addedNames = []
                 var rejectedCount = 0
-                for (var i = 0; i < drop.urls.length; ++i) {
-                    var name = dockController.pinDroppedPath(String(drop.urls[i]))
+                for (var i = 0; i < urls.length; ++i) {
+                    var name = dockController.pinDroppedPath(urls[i])
                     if (name && name.length > 0) {
                         addedNames.push(name)
                     } else {
@@ -1067,6 +1156,9 @@ Window {
             delegate: Item {
                 id: slotItem
                 readonly property bool beingDragged: root.dragActive && model.kind === "pinned" && model.pinnedIdx === root.dragFromIndex
+                readonly property bool isDropTarget: root.dropTargetSlotKey.length > 0 && root.dropTargetSlotKey === model.slotKey
+                property real dropScaleBoost: isDropTarget ? 1.14 : 1.0
+                Behavior on dropScaleBoost { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 property real bounceOffset: 0
                 property real curX: 0.0
                 property real curScale: 1.0
@@ -1112,7 +1204,7 @@ Window {
                     width: root.baseTile
                     height: root.baseTile
                     transformOrigin: Item.Bottom
-                    scale: slotItem.curScale * slotItem.iconScaleMul
+                    scale: slotItem.curScale * slotItem.iconScaleMul * slotItem.dropScaleBoost
                     opacity: slotItem.beingDragged ? 0.0 : slotItem.iconOpacity
 
                     Item {
@@ -1196,6 +1288,18 @@ Window {
                                 mipmap: true
                                 fillMode: Image.PreserveAspectFit
                             }
+                        }
+
+                        // 外部文件悬停准备用此应用打开时的蓝色高亮光环
+                        Rectangle {
+                            visible: slotItem.isDropTarget
+                            anchors.fill: parent
+                            anchors.margins: -3
+                            radius: width * 0.25
+                            color: Qt.rgba(10 / 255, 132 / 255, 255 / 255, 0.20)
+                            border.width: 2.5
+                            border.color: "#0A84FF"
+                            antialiasing: true
                         }
                     }
 

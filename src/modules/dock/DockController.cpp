@@ -204,6 +204,7 @@ void DockController::refreshNow()
         item.insert(QStringLiteral("name"), app.name);
         item.insert(QStringLiteral("target"), app.target);
         item.insert(QStringLiteral("processName"), matchKey);
+        item.insert(QStringLiteral("exePath"), matchedExe);
         item.insert(QStringLiteral("iconUrl"), iconUrl);
         item.insert(QStringLiteral("useJail"), useJail);
         item.insert(QStringLiteral("running"), running);
@@ -277,6 +278,7 @@ void DockController::refreshNow()
         item.insert(QStringLiteral("id"), QStringLiteral("min:%1").arg(w.hwnd));
         item.insert(QStringLiteral("name"), w.title);
         item.insert(QStringLiteral("processName"), w.processName);
+        item.insert(QStringLiteral("exePath"), w.exePath);
         item.insert(QStringLiteral("iconUrl"), makeExeIconUrl(w.exePath));
         item.insert(QStringLiteral("thumbUrl"),
                     WindowThumbnailProvider::hasCachedThumbnail(w.hwnd)
@@ -487,6 +489,119 @@ QString DockController::pinDroppedPath(const QString& rawPath)
     item.processMatch = processMatch;
     m_settings->pinApp(item);
     return displayName;
+}
+
+bool DockController::isPinnableDrop(const QStringList& rawUrls) const
+{
+    if (rawUrls.isEmpty()) {
+        return false;
+    }
+    for (const QString& raw : rawUrls) {
+        QString path = raw.trimmed();
+        if (path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
+            path = QUrl(path).toLocalFile();
+        }
+        const QFileInfo fi(path);
+        if (!fi.exists()) {
+            return false;
+        }
+        const QString ext = fi.suffix().toLower();
+        const bool ok = fi.isDir()
+            || ext == QLatin1String("exe")
+            || ext == QLatin1String("lnk")
+            || ext == QLatin1String("bat")
+            || ext == QLatin1String("cmd")
+            || ext == QLatin1String("com")
+            || ext == QLatin1String("msc")
+            || ext == QLatin1String("appref-ms");
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool DockController::openFilesWithApp(const QString& target, const QString& exePath,
+                                      const QString& processName, const QStringList& rawUrls)
+{
+    if (!m_windowManager || rawUrls.isEmpty()) {
+        return false;
+    }
+
+    QStringList localFiles;
+    for (const QString& raw : rawUrls) {
+        QString path = raw.trimmed();
+        if (path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
+            path = QUrl(path).toLocalFile();
+        }
+        const QFileInfo fi(path);
+        if (fi.exists()) {
+            localFiles.push_back(QDir::toNativeSeparators(fi.absoluteFilePath()));
+        }
+    }
+    if (localFiles.isEmpty()) {
+        return false;
+    }
+
+    // 确定目标可执行程序：优先真实 exePath，其次固定应用的 target
+    QString app = exePath.trimmed();
+    if (app.isEmpty()) {
+        app = target.trimmed();
+    }
+    if (app.isEmpty() || app.startsWith(QLatin1String("__")) || app.endsWith(QLatin1Char(':'))) {
+        return false;
+    }
+    if (QFileInfo(app).isDir()) {
+        return false;
+    }
+
+    const QString proc = !processName.trimmed().isEmpty()
+        ? processName.trimmed().toLower()
+        : QFileInfo(app).completeBaseName().toLower();
+
+    // 1. 访达 / 资源管理器：在资源管理器中定位文件
+    if (proc == QLatin1String("explorer")) {
+        bool anyOk = false;
+        for (const QString& f : localFiles) {
+            if (m_windowManager->revealInExplorer(f)) {
+                anyOk = true;
+            }
+        }
+        return anyOk;
+    }
+
+    // 2. Windows 终端：在第一个文件所在目录打开终端
+    if (proc == QLatin1String("wt") || proc == QLatin1String("windowsterminal")) {
+        const QFileInfo firstFi(localFiles.first());
+        const QString dir = firstFi.isDir()
+            ? QDir::toNativeSeparators(firstFi.absoluteFilePath())
+            : QDir::toNativeSeparators(firstFi.absolutePath());
+        return m_windowManager->launchWithArgs(QStringLiteral("wt"), QStringLiteral("-d \"%1\"").arg(dir));
+    }
+
+    // 3. 记事本一次仅接受单个文件路径，多文件时逐个打开
+    if (proc == QLatin1String("notepad")) {
+        bool anyOk = false;
+        for (const QString& f : localFiles) {
+            if (m_windowManager->launchWithArgs(app, QStringLiteral("\"%1\"").arg(f))) {
+                anyOk = true;
+            }
+        }
+        QTimer::singleShot(600, this, &DockController::refreshNow);
+        return anyOk;
+    }
+
+    // 4. 通用桌面应用（浏览器、编辑器、修图、播放器等）：将所有文件路径用双引号拼作命令行参数传入
+    QStringList quoted;
+    quoted.reserve(localFiles.size());
+    for (const QString& f : localFiles) {
+        quoted.push_back(QStringLiteral("\"%1\"").arg(f));
+    }
+    const bool ok = m_windowManager->launchWithArgs(app, quoted.join(QLatin1Char(' ')));
+    if (ok) {
+        QTimer::singleShot(600, this, &DockController::refreshNow);
+    }
+    return ok;
 }
 
 void DockController::unpinApp(const QString& id)

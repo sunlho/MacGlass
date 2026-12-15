@@ -31,6 +31,7 @@ public:
     Q_INVOKABLE bool minimizeWindow(quint64 hwnd) const;
     Q_INVOKABLE bool closeWindow(quint64 hwnd) const;
     Q_INVOKABLE bool launchTarget(const QString& target) const;
+    Q_INVOKABLE bool launchWithArgs(const QString& target, const QString& arguments) const;
     Q_INVOKABLE bool openDownloadsFolder() const;
     Q_INVOKABLE bool openPath(const QString& path) const;
     Q_INVOKABLE bool revealInExplorer(const QString& path) const;

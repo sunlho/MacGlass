@@ -1,6 +1,10 @@
 ; MacGlass Qt6 Native Inno Setup extra sections
 ; Migrated from Electron build/installer.nsh
-; Note: CPack INNOSETUP already generates [Tasks] Name: "desktopicon" automatically.
+; Note: CPack INNOSETUP already generates [Languages] english and [Tasks] desktopicon automatically.
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "chinesetraditional"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
 
 [Icons]
 Name: "{autodesktop}\MacGlass"; Filename: "{app}\bin\MacGlass.exe"; IconFilename: "{app}\bin\MacGlass.exe"; Tasks: desktopicon

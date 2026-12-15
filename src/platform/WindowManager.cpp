@@ -547,6 +547,27 @@ bool WindowManager::launchTarget(const QString& target) const
 #endif
 }
 
+bool WindowManager::launchWithArgs(const QString& target, const QString& arguments) const
+{
+#ifdef _WIN32
+    if (target.isEmpty() || target.startsWith(QLatin1String("__"))) {
+        return false;
+    }
+    const std::wstring wTarget = target.toStdWString();
+    const std::wstring wArgs = arguments.toStdWString();
+    const wchar_t* params = wArgs.empty() ? nullptr : wArgs.c_str();
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", wTarget.c_str(), params, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<intptr_t>(res) <= 32) {
+        res = ShellExecuteW(nullptr, nullptr, wTarget.c_str(), params, nullptr, SW_SHOWNORMAL);
+    }
+    return reinterpret_cast<intptr_t>(res) > 32;
+#else
+    Q_UNUSED(target);
+    Q_UNUSED(arguments);
+    return false;
+#endif
+}
+
 bool WindowManager::openDownloadsFolder() const
 {
     const QString dl = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
