@@ -37,6 +37,7 @@ install(TARGETS MacGlass
 foreach(_native_file
     "services/win32-bridge.exe"
     "services/smtc-reader.ps1"
+    "services/notif-helper.ps1"
     "services/mgguard64.dll"
     "services/mgguard64.exe"
     "services/mgguard32.dll"
@@ -58,14 +59,43 @@ qt_generate_deploy_qml_app_script(
 )
 install(SCRIPT ${deploy_script})
 
-# CPack 打包配置：默认生成 ZIP；若本机安装了 NSIS 可通过 cpack -G NSIS 生成安装程序
+# CPack 打包配置：默认生成 ZIP；本机安装 Inno Setup 6 后可直接执行 `cpack -G INNOSETUP` 生成 64 位现代向导安装程序
 set(CPACK_PACKAGE_NAME "MacGlass")
 set(CPACK_PACKAGE_VENDOR "MacGlass")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_FILE_NAME "MacGlass-${PROJECT_VERSION}-win64-qt")
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "MacGlass")
+set(CPACK_PACKAGE_EXECUTABLES "MacGlass" "MacGlass")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
 set(CPACK_GENERATOR "ZIP")
-set(CPACK_NSIS_DISPLAY_NAME "MacGlass Shell")
-set(CPACK_NSIS_PACKAGE_NAME "MacGlass")
-set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+
+# Inno Setup 安装程序配置（1:1 迁移 build/installer.nsh 安装/卸载逻辑）
+find_program(INNOSETUP_ISCC_EXECUTABLE
+    NAMES ISCC iscc
+    PATHS
+        "D:/Inno Setup 7"
+        "C:/Program Files (x86)/Inno Setup 7"
+        "C:/Program Files/Inno Setup 7"
+        "C:/Program Files (x86)/Inno Setup 6"
+        "C:/Program Files/Inno Setup 6"
+)
+if(INNOSETUP_ISCC_EXECUTABLE)
+    set(CPACK_INNOSETUP_EXECUTABLE "${INNOSETUP_ISCC_EXECUTABLE}")
+endif()
+set(CPACK_INNOSETUP_ARCHITECTURE "x64")
+set(CPACK_INNOSETUP_USE_MODERN_WIZARD ON)
+set(CPACK_INNOSETUP_USE_CMAKE_BOOL_FORMAT ON)
+set(CPACK_INNOSETUP_ICON_FILE "${CMAKE_SOURCE_DIR}/build/icon.ico")
+set(CPACK_INNOSETUP_PROGRAM_MENU_FOLDER "MacGlass")
+set(CPACK_INNOSETUP_CREATE_UNINSTALL_LINK ON)
+set(CPACK_INNOSETUP_RUN_EXECUTABLES "MacGlass")
+set(CPACK_INNOSETUP_SETUP_UninstallDisplayName "MacGlass")
+set(CPACK_INNOSETUP_SETUP_UninstallDisplayIcon "{app}\\\\bin\\\\MacGlass.exe")
+set(CPACK_INNOSETUP_SETUP_PrivilegesRequired "lowest")
+set(CPACK_INNOSETUP_SETUP_PrivilegesRequiredOverridesAllowed "dialog")
+set(CPACK_INNOSETUP_SETUP_CloseApplications ON)
+set(CPACK_INNOSETUP_SETUP_Compression "lzma2/max")
+set(CPACK_INNOSETUP_SETUP_SolidCompression ON)
+set(CPACK_INNOSETUP_EXTRA_SCRIPTS "${CMAKE_SOURCE_DIR}/cmake/innosetup-extra.iss")
+set(CPACK_INNOSETUP_CODE_FILES "${CMAKE_SOURCE_DIR}/cmake/innosetup-hooks.pas")
 include(CPack)

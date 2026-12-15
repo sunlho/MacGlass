@@ -29,8 +29,8 @@
 - [x] 搭建最小 Qt Quick 透明置顶毛玻璃窗口原型（`src/main.cpp`、`src/qml/Main.qml`）
 - [x] 封装过渡期 `Win32BridgeClient`（复用 `services/win32-bridge.exe serve` 协议）
 - [x] 验证 `cmake --build` 与 `cpack` 自动部署 Qt6/MinGW DLL 生成独立 ZIP 包
-- [ ] 配置 Windows `.rc` 资源文件（嵌入应用图标 `build/icon.png` -> `.ico`、版本信息与 Per-Monitor V2 DPI Manifest）
-- [ ] 接入 NSIS（`cpack -G NSIS`），迁移 `build/installer.nsh` 安装/卸载逻辑
+- [x] 配置 Windows `.rc` 资源文件（嵌入应用图标 `build/icon.png` -> `.ico`、版本信息与 Per-Monitor V2 DPI Manifest）
+- [x] 接入 Inno Setup 6（`cpack -G INNOSETUP`），迁移 `build/installer.nsh` 安装/卸载逻辑
 - [ ] 引入 `spdlog`（通过 Conan 2）建立文件日志与崩溃捕获（MiniDump）
 
 ---
@@ -138,4 +138,4 @@
 - [ ] 移除 Electron、`main.js`、`preload.js`、`renderer/` 与 JS 服务层
 - [ ] 原生软件内自动更新（支持镜像测速、SHA-256 校验与回滚）
 - [ ] 性能与稳定性压测：空载内存占用、CPU 唤醒频率、高刷屏帧率、多屏不同 DPI 切换、杀毒/全屏游戏兼容性
-- [ ] 正式发布 CPack NSIS 64 位安装包
+- [ ] 正式发布 CPack Inno Setup 64 位安装包

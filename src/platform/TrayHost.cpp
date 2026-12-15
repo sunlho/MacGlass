@@ -856,7 +856,8 @@ qintptr __stdcall TrayHost::wndProc(void* hwndPtr, unsigned int msg, quintptr wp
                 const bool fromExplorer = (senderTid != 0 && senderTid == exTid)
                     || (senderPid != 0 && senderPid == exPid);
                 if (!fromExplorer) {
-                    if (SendMessageTimeoutW(ex, WM_COPYDATA, wp, lp, SMTO_ABORTIFHUNG, 250, &exRes) != 0) {
+                    const UINT timeoutMs = (kind == 1 || kind == 3) ? 250u : 1500u;
+                    if (SendMessageTimeoutW(ex, WM_COPYDATA, wp, lp, SMTO_ABORTIFHUNG, timeoutMs, &exRes) != 0) {
                         forwarded = true;
                     }
                 }

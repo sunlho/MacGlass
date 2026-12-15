@@ -17,9 +17,49 @@ namespace {
 
 constexpr wchar_t kTopAppBarClass[] = L"MacGlassTopAppBarReserveClass";
 bool g_guardActive = false;
+UINT g_topAppBarCallbackMsg = 0;
+int g_topAppBarReservePx = 0;
+
+void positionTopAppBarWindow(HWND hwnd, int reservePx)
+{
+    if (!hwnd || reservePx <= 0) {
+        return;
+    }
+    HMONITOR primary = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(primary, &mi)) {
+        return;
+    }
+    const RECT mon = mi.rcMonitor;
+
+    APPBARDATA abd{};
+    abd.cbSize = sizeof(abd);
+    abd.hWnd = hwnd;
+    abd.uEdge = ABE_TOP;
+    abd.rc.left = mon.left;
+    abd.rc.right = mon.right;
+    abd.rc.top = mon.top;
+    abd.rc.bottom = mon.top + reservePx;
+    SHAppBarMessage(ABM_QUERYPOS, &abd);
+    abd.rc.bottom = abd.rc.top + reservePx;
+    SHAppBarMessage(ABM_SETPOS, &abd);
+    SetWindowPos(hwnd, HWND_BOTTOM, abd.rc.left, abd.rc.top,
+                 abd.rc.right - abd.rc.left, reservePx,
+                 SWP_NOACTIVATE | SWP_NOZORDER);
+}
 
 LRESULT CALLBACK topAppBarWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (g_topAppBarCallbackMsg != 0 && msg == g_topAppBarCallbackMsg) {
+        if (wp == ABN_POSCHANGED) {
+            positionTopAppBarWindow(hwnd, g_topAppBarReservePx);
+        }
+        return 0;
+    }
+    if (msg == WM_DISPLAYCHANGE) {
+        positionTopAppBarWindow(hwnd, g_topAppBarReservePx);
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -247,27 +287,27 @@ void TaskbarManager::registerTopAppBar(int topReservePx)
     const RECT mon = mi.rcMonitor;
 
     HWND hwnd = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
         kTopAppBarClass, L"", WS_POPUP,
         mon.left, mon.top, mon.right - mon.left, topReservePx,
         nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!hwnd) {
         return;
     }
+    SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+    if (g_topAppBarCallbackMsg == 0) {
+        g_topAppBarCallbackMsg = RegisterWindowMessageW(L"MacGlassTopAppBarCallback");
+    }
+    g_topAppBarReservePx = topReservePx;
 
     APPBARDATA abd{};
     abd.cbSize = sizeof(abd);
     abd.hWnd = hwnd;
-    abd.uCallbackMessage = RegisterWindowMessageW(L"MacGlassTopAppBarCallback");
+    abd.uCallbackMessage = g_topAppBarCallbackMsg;
     if (SHAppBarMessage(ABM_NEW, &abd)) {
-        abd.uEdge = ABE_TOP;
-        abd.rc.left = mon.left;
-        abd.rc.right = mon.right;
-        abd.rc.top = mon.top;
-        abd.rc.bottom = mon.top + topReservePx;
-        SHAppBarMessage(ABM_QUERYPOS, &abd);
-        abd.rc.bottom = abd.rc.top + topReservePx;
-        SHAppBarMessage(ABM_SETPOS, &abd);
+        positionTopAppBarWindow(hwnd, topReservePx);
         m_topAppBarHwnd = hwnd;
         m_topAppBarRegistered = true;
     } else {

@@ -36,6 +36,10 @@ qt_add_executable(MacGlass WIN32
     modules/menubar/MenuBarController.cpp
 )
 
+if(WIN32)
+    target_sources(MacGlass PRIVATE MacGlass.rc)
+endif()
+
 qt_add_qml_module(MacGlass
     URI MacGlass
     VERSION 1.0

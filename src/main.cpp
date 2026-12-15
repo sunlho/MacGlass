@@ -45,12 +45,14 @@ int main(int argc, char* argv[])
     macglass::TaskbarManager taskbarManager;
     macglass::TrayHost trayHost;
     trayHost.setInterceptEnabled(settingsStore.hideWindowsTaskbar());
-    trayHost.start();
     macglass::DockBlurOverlay dockBlur;
     macglass::WindowManager windowManager;
     macglass::ForegroundMonitor foregroundMonitor;
     foregroundMonitor.start();
+    // 先初始化 DockController（完成 TaskbarManager 隐藏任务栏与 SHAppBarMessage 顶部 24 DIP 占位注册），
+    // 再启动 TrayHost 创建假 Shell_TrayWnd，确保启动阶段 SHAppBarMessage 100% 直达真正的 Explorer 任务栏
     macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager, &trayHost, &foregroundMonitor);
+    trayHost.start();
     macglass::IslandController islandController(config.smtcScriptPath(), &windowManager, &trayHost);
     macglass::NotificationListener notificationListener;
     QObject::connect(&notificationListener, &macglass::NotificationListener::notificationArrived,
