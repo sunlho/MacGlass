@@ -16,6 +16,7 @@
 #include "platform/NotificationListener.h"
 #include "platform/TaskbarManager.h"
 #include "platform/TrayHost.h"
+#include "platform/WallpaperBlurProvider.h"
 #include "platform/Win32Window.h"
 #include "platform/WindowManager.h"
 #include "platform/WindowThumbnailProvider.h"
@@ -46,6 +47,7 @@ int main(int argc, char* argv[])
     macglass::TrayHost trayHost;
     trayHost.setInterceptEnabled(settingsStore.hideWindowsTaskbar());
     macglass::DockBlurOverlay dockBlur;
+    macglass::WallpaperBlurService wallpaperBlur;
     macglass::WindowManager windowManager;
     macglass::ForegroundMonitor foregroundMonitor;
     foregroundMonitor.start();
@@ -60,7 +62,8 @@ int main(int argc, char* argv[])
     notificationListener.start();
     macglass::MenuBarController menuBarController(&windowManager, &foregroundMonitor);
 
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager, [&taskbarManager, &trayHost, &dockBlur, &foregroundMonitor]() {
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager,
+                     [&taskbarManager, &trayHost, &dockBlur, &foregroundMonitor]() {
         foregroundMonitor.stop();
         dockBlur.hide();
         trayHost.stop();
@@ -71,6 +74,7 @@ int main(int argc, char* argv[])
     engine.addImageProvider(QStringLiteral("appicon"), new macglass::AppIconProvider());
     engine.addImageProvider(QStringLiteral("winthumb"), new macglass::WindowThumbnailProvider());
     engine.addImageProvider(QStringLiteral("trayicon"), new macglass::TrayIconProvider(&trayHost));
+    engine.addImageProvider(QStringLiteral("wallpaper"), new macglass::WallpaperImageProvider(&wallpaperBlur));
     engine.rootContext()->setContextProperty(QStringLiteral("appConfig"), &config);
     engine.rootContext()->setContextProperty(QStringLiteral("settingsStore"), &settingsStore);
     engine.rootContext()->setContextProperty(QStringLiteral("singleInstance"), &singleInstance);
@@ -78,6 +82,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("launchModule"), options.moduleName);
     engine.rootContext()->setContextProperty(QStringLiteral("win32Window"), &win32Window);
     engine.rootContext()->setContextProperty(QStringLiteral("dockBlur"), &dockBlur);
+    engine.rootContext()->setContextProperty(QStringLiteral("wallpaperBlur"), &wallpaperBlur);
     engine.rootContext()->setContextProperty(QStringLiteral("taskbarManager"), &taskbarManager);
     engine.rootContext()->setContextProperty(QStringLiteral("trayHost"), &trayHost);
     engine.rootContext()->setContextProperty(QStringLiteral("foregroundMonitor"), &foregroundMonitor);
@@ -96,9 +101,13 @@ int main(int argc, char* argv[])
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("MenuBarWindow"));
     } else if (options.moduleName == QLatin1String("dock")) {
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("DockWindow"));
+    } else if (options.moduleName == QLatin1String("settings")) {
+        engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("SettingsWindow"));
+        settingsStore.openSettings();
     } else {
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("DockWindow"));
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("MenuBarWindow"));
+        engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("SettingsWindow"));
     }
 
     return app.exec();

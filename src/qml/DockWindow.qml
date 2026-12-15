@@ -62,7 +62,9 @@ Window {
     property bool growAnimating: false
 
     // ---- 启动 / 退出 / 自动隐藏状态 ----
-    property real shellSlideY: slabHeight + floatMargin + 24
+    // 注意：绝不能用依赖 slabHeight/floatMargin 的 QML Binding 初始化 shellSlideY，
+    // 否则在调整 dockScale 时绑定会重新求值导致整个 Dock 瞬间滑出屏幕外
+    property real shellSlideY: 160
     property bool isExiting: false
     property bool bootFinished: false
     property bool edgeRevealed: false
@@ -112,13 +114,14 @@ Window {
     // 固定足够容纳悬停预览与下载堆栈的高度，绝不在开关弹窗时改 OS 窗口高度/Y（上方透明区由 hitTestTimer 自动穿透）
     height: Math.min(screenH - 48, 430)
     x: Math.round(screenX)
-    y: Math.round(screenY + (settingsStore.hideWindowsTaskbar ? screenH : screenAvailH) - height - floatMargin)
+    y: Math.round(screenY + (settingsStore.hideWindowsTaskbar ? screenH : screenAvailH) - height)
     visible: true
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     title: "MacGlass Dock"
 
     Component.onCompleted: {
+        shellSlideY = slabHeight + floatMargin + 24
         win32Window.applyShellOverlayStyle(root, false)
         syncDockModel(true)
         recomputeLayout()
@@ -385,10 +388,13 @@ Window {
     Connections {
         target: settingsStore
         function onSettingsChanged() {
+            root.recomputeLayout()
             root.updateAutoHideState()
             root.syncBlurLayer()
         }
     }
+
+    onBaseTileChanged: recomputeLayout()
 
     Connections {
         target: singleInstance
@@ -658,7 +664,7 @@ Window {
             var halfExtra = root.extraWidth / 2.0
             var leftBound = root.shellRestLeft - halfExtra - 6
             var rightBound = root.shellRestLeft + root.restShellWidth + halfExtra + 6
-            var magTop = root.height - root.padY - root.baseTile * (1.0 + (root.maxScale - 1.0) * root.layA) * 0.96
+            var magTop = root.height - root.floatMargin - root.padY - root.baseTile * (1.0 + (root.maxScale - 1.0) * root.layA) * 0.96
             var topBound = Math.min(dockShell.y, magTop) - 4
 
             // 多独立热区检测：Dock 本体、窗口预览面板、下载扇形各行各自成块，周围及左侧透明空白 100% 穿透
@@ -975,7 +981,7 @@ Window {
                 var halfExtra = root.extraWidth / 2.0
                 var leftBound = root.shellRestLeft - halfExtra - 4
                 var rightBound = root.shellRestLeft + root.restShellWidth + halfExtra + 4
-                var magTop = root.height - root.padY - root.baseTile * (1.0 + (root.maxScale - 1.0) * root.layA) * 0.95
+                var magTop = root.height - root.floatMargin - root.padY - root.baseTile * (1.0 + (root.maxScale - 1.0) * root.layA) * 0.95
                 var topBound = Math.min(dockShell.y, magTop)
 
                 if (px >= leftBound && px <= rightBound && py >= topBound) {
@@ -998,7 +1004,7 @@ Window {
     Item {
         id: dockShell
         x: root.shellRestLeft
-        y: root.height - root.slabHeight + root.shellSlideY
+        y: root.height - root.slabHeight - root.floatMargin + root.shellSlideY
         width: root.restShellWidth
         height: root.slabHeight
 
@@ -1878,14 +1884,19 @@ Window {
         }
     }
 
-    // ---- Mac 风格右键菜单（复用液态玻璃公共组件 GlassSurface） ----
+    // ---- Mac 风格右键菜单（复用原版 Vibrancy 模糊壁纸面板） ----
     Menu {
         id: contextMenu
+        property real vibX: 0
+        property real vibY: 0
         padding: 5
         onAboutToShow: {
             currentIndex = -1
             root.layTarget = 0.0
             root.hoveredTooltip = ""
+            var pt = parent ? parent.mapToItem(root.contentItem, x, y) : Qt.point(x, y)
+            vibX = pt.x
+            vibY = (root.y - root.screenY) + pt.y
         }
         onClosed: currentIndex = -1
 
@@ -1893,7 +1904,10 @@ Window {
             implicitWidth: 204
             variant: "popover"
             isDark: root.isDark
-            glassStyle: settingsStore.glassStyle
+            vibX: contextMenu.vibX
+            vibY: contextMenu.vibY
+            vibW: root.screenW
+            vibH: root.screenH
             radius: 11
         }
 
@@ -1954,6 +1968,11 @@ Window {
         }
 
         DockMenuItem {
+            text: "程序坞设置…"
+            onTriggered: settingsStore.openSettings("dock")
+        }
+
+        DockMenuItem {
             text: settingsStore.dockAutoHide ? "关闭自动隐藏" : "开启自动隐藏"
             onTriggered: dockController.toggleAutoHide()
         }
@@ -1966,11 +1985,6 @@ Window {
         DockMenuItem {
             text: root.isDark ? "切换到浅色外观" : "切换到深色外观"
             onTriggered: dockController.toggleTheme()
-        }
-
-        DockMenuItem {
-            text: settingsStore.glassStyle === "classic" ? "切换到 Tahoe 液态玻璃" : "切换到经典毛玻璃"
-            onTriggered: dockController.toggleGlassStyle()
         }
 
         DockMenuItem {

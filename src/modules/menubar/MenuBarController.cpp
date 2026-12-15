@@ -149,6 +149,23 @@ void MenuBarController::loadHardwareInfo()
 
 void MenuBarController::refreshClock()
 {
+    QString formatted;
+#ifdef _WIN32
+    // 直接使用 Win32 GetLocalTime，避免用户环境变量 TZ=Asia/Shanghai 导致 MinGW CRT _tzset 回退到 UTC+0（少 8 小时）
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    static const QStringList kWinWeekdays = {
+        QStringLiteral("周日"), QStringLiteral("周一"), QStringLiteral("周二"),
+        QStringLiteral("周三"), QStringLiteral("周四"), QStringLiteral("周五"), QStringLiteral("周六")
+    };
+    const QString dowStr = (st.wDayOfWeek <= 6) ? kWinWeekdays[st.wDayOfWeek] : QString();
+    formatted = QStringLiteral("%1月%2日 %3 %4:%5")
+                    .arg(st.wMonth)
+                    .arg(st.wDay)
+                    .arg(dowStr)
+                    .arg(st.wHour, 2, 10, QLatin1Char('0'))
+                    .arg(st.wMinute, 2, 10, QLatin1Char('0'));
+#else
     static const QStringList kWeekdays = {
         QString(),
         QStringLiteral("周一"), QStringLiteral("周二"), QStringLiteral("周三"),
@@ -157,11 +174,12 @@ void MenuBarController::refreshClock()
     const QDateTime now = QDateTime::currentDateTime();
     const int dow = now.date().dayOfWeek();
     const QString dowStr = (dow >= 1 && dow <= 7) ? kWeekdays[dow] : QString();
-    const QString formatted = QStringLiteral("%1月%2日 %3 %4")
-                                  .arg(now.date().month())
-                                  .arg(now.date().day())
-                                  .arg(dowStr)
-                                  .arg(now.time().toString(QStringLiteral("HH:mm")));
+    formatted = QStringLiteral("%1月%2日 %3 %4")
+                    .arg(now.date().month())
+                    .arg(now.date().day())
+                    .arg(dowStr)
+                    .arg(now.time().toString(QStringLiteral("HH:mm")));
+#endif
     if (formatted != m_clockText) {
         m_clockText = formatted;
         emit clockChanged();

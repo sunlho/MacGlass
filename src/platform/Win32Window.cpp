@@ -106,6 +106,67 @@ void Win32Window::applyShellOverlayStyle(QWindow* window, bool enableBlur)
 #endif
 }
 
+void Win32Window::setWindowAcrylicBlur(QWindow* window, bool enabled, bool isDark, int radiusDip)
+{
+#ifdef _WIN32
+    Q_UNUSED(radiusDip);
+    if (!window) {
+        return;
+    }
+    HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (!hwnd) {
+        return;
+    }
+
+    SetWindowRgn(hwnd, nullptr, TRUE);
+
+    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+    constexpr DWORD kDwmwaWindowCornerPreference = 33;
+    constexpr DWORD kDwmwaBorderColor = 34;
+    constexpr DWORD kDwmwaSystemBackdropType = 38;
+
+    const BOOL darkVal = isDark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, kDwmwaUseImmersiveDarkMode, &darkVal, sizeof(darkVal));
+
+    // 统一采用 Windows 11 原生 8 DIP 抗锯齿圆角，保证 Tahoe / Classic 两种效果圆角完全一致
+    const DWORD cornerPref = 2u; // DWMWCP_ROUND
+    DwmSetWindowAttribute(hwnd, kDwmwaWindowCornerPreference, &cornerPref, sizeof(cornerPref));
+    const DWORD noBorder = 0xFFFFFFFEu; // DWMWA_COLOR_NONE
+    DwmSetWindowAttribute(hwnd, kDwmwaBorderColor, &noBorder, sizeof(noBorder));
+
+    // 优先使用 Windows 11 官方硬件合成 Backdrop（DWMSBT_TRANSIENTWINDOW = 3，即原生 Acrylic 毛玻璃），
+    // 0 延迟瞬开且拖动满帧不卡顿；旧版 Win10 不支持属性 38 时自动回退到 SetWindowCompositionAttribute
+    const MARGINS margins = enabled ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0};
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+    const DWORD backdrop = enabled ? 3u /* DWMSBT_TRANSIENTWINDOW (Acrylic) */ : 1u /* DWMSBT_NONE */;
+    const HRESULT hr = DwmSetWindowAttribute(hwnd, kDwmwaSystemBackdropType, &backdrop, sizeof(backdrop));
+    if (FAILED(hr)) {
+        if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+            if (auto fn = reinterpret_cast<SetWindowCompositionAttributeFn>(
+                    GetProcAddress(user32, "SetWindowCompositionAttribute"))) {
+                ACCENT_POLICY policy{};
+                if (enabled) {
+                    policy.AccentState = ACCENT_ENABLE_BLURBEHIND;
+                } else {
+                    policy.AccentState = ACCENT_DISABLED;
+                }
+                WINDOWCOMPOSITIONATTRIBDATA data{};
+                data.Attrib = 19; // WCA_ACCENT_POLICY
+                data.pvData = &policy;
+                data.cbData = sizeof(policy);
+                fn(hwnd, &data);
+            }
+        }
+    }
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(enabled);
+    Q_UNUSED(isDark);
+    Q_UNUSED(radiusDip);
+#endif
+}
+
 void Win32Window::setClickThrough(QWindow* window, bool enabled)
 {
 #ifdef _WIN32

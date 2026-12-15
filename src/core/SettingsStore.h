@@ -27,6 +27,8 @@ class SettingsStore : public QObject {
     Q_PROPERTY(bool hideWindowsTaskbar READ hideWindowsTaskbar WRITE setHideWindowsTaskbar NOTIFY settingsChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY settingsChanged)
     Q_PROPERTY(QString glassStyle READ glassStyle WRITE setGlassStyle NOTIFY settingsChanged)
+    Q_PROPERTY(bool autoStart READ autoStart WRITE setAutoStart NOTIFY settingsChanged)
+    Q_PROPERTY(QString configDir READ configDir CONSTANT)
 
 public:
     explicit SettingsStore(QString userDataDir, QObject* parent = nullptr);
@@ -44,6 +46,8 @@ public:
     bool hideWindowsTaskbar() const { return m_hideWindowsTaskbar; }
     QString themeMode() const { return m_themeMode; }
     QString glassStyle() const { return m_glassStyle; }
+    bool autoStart() const { return m_autoStart; }
+    QString configDir() const { return m_userDataDir; }
 
     void setDockScale(double scale);
     void setDockMagnification(bool enabled);
@@ -55,6 +59,10 @@ public:
     void setHideWindowsTaskbar(bool hide);
     void setThemeMode(const QString& mode);
     void setGlassStyle(const QString& style);
+    void setAutoStart(bool enabled);
+
+    Q_INVOKABLE void openSettings(const QString& page = QString());
+    Q_INVOKABLE void openConfigDir() const;
 
     const QVector<PinnedAppItem>& pinnedApps() const { return m_pinnedApps; }
     bool isPinned(const QString& processName, const QString& exePath) const;
@@ -66,6 +74,7 @@ public:
 signals:
     void settingsChanged();
     void pinnedAppsChanged();
+    void openSettingsRequested(const QString& page);
 
 private:
     static QVector<PinnedAppItem> defaultPinnedApps();
@@ -82,6 +91,7 @@ private:
     bool m_hideWindowsTaskbar = true;
     QString m_themeMode = QStringLiteral("dark");
     QString m_glassStyle = QStringLiteral("tahoe");
+    bool m_autoStart = false;
     QVector<PinnedAppItem> m_pinnedApps;
 };
 

@@ -20,6 +20,8 @@ qt_add_executable(MacGlass WIN32
     platform/TaskbarManager.cpp
     platform/TrayHost.h
     platform/TrayHost.cpp
+    platform/WallpaperBlurProvider.h
+    platform/WallpaperBlurProvider.cpp
     platform/Win32Window.h
     platform/Win32Window.cpp
     platform/WindowManager.h
@@ -48,6 +50,7 @@ qt_add_qml_module(MacGlass
         qml/DockWindow.qml
         qml/DynamicIsland.qml
         qml/MenuBarWindow.qml
+        qml/SettingsWindow.qml
         qml/components/GlassSurface.qml
         qml/components/GlassCard.qml
         qml/components/GlassButton.qml

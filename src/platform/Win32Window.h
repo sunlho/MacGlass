@@ -13,6 +13,7 @@ public:
     explicit Win32Window(QObject* parent = nullptr);
 
     Q_INVOKABLE void applyShellOverlayStyle(QWindow* window, bool enableBlur = true);
+    Q_INVOKABLE void setWindowAcrylicBlur(QWindow* window, bool enabled, bool isDark, int radiusDip = 16);
     Q_INVOKABLE void setClickThrough(QWindow* window, bool enabled);
     // 轮询全局鼠标位置并控制 Dock 透明留白区域自动穿透；返回鼠标是否在活跃热区内
     Q_INVOKABLE bool syncDockPointerHitTest(QWindow* window, qreal activeLeft, qreal activeTop,

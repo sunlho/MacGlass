@@ -89,7 +89,8 @@ bool DockBlurOverlay::ensureCreated()
     ensureBlurClassRegistered();
 
     // 严格遵守原版注释：不能加 WS_EX_LAYERED，否则 DWM 模糊失效变纯黑
-    const DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST;
+    // 不硬编码 WS_EX_TOPMOST，由 SetWindowPos(m_hwnd, ownerHwnd, ...) 自动紧贴目标窗口正下方（兼容置顶 Dock/MenuBar 与普通 Settings 窗）
+    const DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
     HWND hwnd = CreateWindowExW(
         exStyle,
         kBlurWndClass,
@@ -195,13 +196,27 @@ void DockBlurOverlay::syncToSlab(QWindow* dockWindow, qreal slabX, qreal slabY,
         return;
     }
 
-    if (m_shown && l == m_lastL && t == m_lastT && w == m_lastW && h == m_lastH) {
+    // 仅当同一 Z-order（已紧贴 owner 正下方）且几何完全不变时才跳过重排；
+    // 从别的窗口切回非置顶窗口（如 SettingsWindow）时，GW_HWNDNEXT 不再是 m_hwnd，必须立刻把模糊层拉回其正下方
+    const bool ownerTopmost = (GetWindowLongPtrW(dockHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    const bool selfTopmost = (GetWindowLongPtrW(static_cast<HWND>(m_hwnd), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    const bool zOrderAligned = (GetWindow(dockHwnd, GW_HWNDNEXT) == static_cast<HWND>(m_hwnd));
+    if (m_shown && zOrderAligned && ownerTopmost == selfTopmost
+        && l == m_lastL && t == m_lastT && w == m_lastW && h == m_lastH) {
         return;
     }
     m_lastL = l;
     m_lastT = t;
     m_lastW = w;
     m_lastH = h;
+
+    if (ownerTopmost != selfTopmost) {
+        SetWindowPos(
+            static_cast<HWND>(m_hwnd),
+            ownerTopmost ? HWND_TOPMOST : HWND_NOTOPMOST,
+            0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 
     SetWindowPos(
         static_cast<HWND>(m_hwnd),

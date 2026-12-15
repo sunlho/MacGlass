@@ -1,11 +1,21 @@
 #include "core/SettingsStore.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSettings>
 #include <algorithm>
 #include <nlohmann/json.hpp>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 namespace macglass {
 
@@ -87,10 +97,19 @@ void SettingsStore::load()
                 m_themeMode = QString::fromStdString(s["themeMode"].get<std::string>());
             }
             if (s.contains("glassStyle") && s["glassStyle"].is_string()) {
-                const QString gs = QString::fromStdString(s["glassStyle"].get<std::string>());
-                m_glassStyle = (gs == QLatin1String("classic")) ? QStringLiteral("classic") : QStringLiteral("tahoe");
+                // 统一只保留液态玻璃风格
+                m_glassStyle = QStringLiteral("tahoe");
+            }
+            if (s.contains("autoStart") && s["autoStart"].is_boolean()) {
+                m_autoStart = s["autoStart"].get<bool>();
             }
         }
+#ifdef _WIN32
+        // 以注册表真实状态为准同步 autoStart
+        QSettings runKey(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                         QSettings::NativeFormat);
+        m_autoStart = runKey.contains(QStringLiteral("MacGlass"));
+#endif
 
         if (doc.contains("pinnedApps") && doc["pinnedApps"].is_array() && !doc["pinnedApps"].empty()) {
             QVector<PinnedAppItem> loaded;
@@ -152,6 +171,7 @@ bool SettingsStore::save() const
     doc["settings"]["hideWindowsTaskbar"] = m_hideWindowsTaskbar;
     doc["settings"]["themeMode"] = m_themeMode.toStdString();
     doc["settings"]["glassStyle"] = m_glassStyle.toStdString();
+    doc["settings"]["autoStart"] = m_autoStart;
 
     nlohmann::json pinned = nlohmann::json::array();
     for (const auto& app : m_pinnedApps) {
@@ -269,13 +289,47 @@ void SettingsStore::setThemeMode(const QString& mode)
 
 void SettingsStore::setGlassStyle(const QString& style)
 {
-    const QString normalized = (style == QLatin1String("classic")) ? QStringLiteral("classic") : QStringLiteral("tahoe");
-    if (m_glassStyle == normalized) {
+    Q_UNUSED(style);
+    if (m_glassStyle == QLatin1String("tahoe")) {
         return;
     }
-    m_glassStyle = normalized;
+    m_glassStyle = QStringLiteral("tahoe");
     save();
     emit settingsChanged();
+}
+
+void SettingsStore::setAutoStart(bool enabled)
+{
+    if (m_autoStart == enabled) {
+        return;
+    }
+    m_autoStart = enabled;
+#ifdef _WIN32
+    QSettings runKey(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                     QSettings::NativeFormat);
+    if (enabled) {
+        const QString exePath = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+        runKey.setValue(QStringLiteral("MacGlass"), QStringLiteral("\"%1\"").arg(exePath));
+    } else {
+        runKey.remove(QStringLiteral("MacGlass"));
+    }
+#endif
+    save();
+    emit settingsChanged();
+}
+
+void SettingsStore::openSettings(const QString& page)
+{
+    emit openSettingsRequested(page);
+}
+
+void SettingsStore::openConfigDir() const
+{
+#ifdef _WIN32
+    QDir().mkpath(m_userDataDir);
+    const std::wstring wDir = QDir::toNativeSeparators(m_userDataDir).toStdWString();
+    ShellExecuteW(nullptr, nullptr, wDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
 }
 
 bool SettingsStore::isPinned(const QString& processName, const QString& exePath) const

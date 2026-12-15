@@ -515,7 +515,7 @@ Window {
                     var next = !mbRoot.quickCcOpen
                     mbRoot.closeAllPopovers()
                     if (next) {
-                        mbRoot.quickCcPopoverX = mbRoot.anchorPopoverX(btnCc, 248)
+                        mbRoot.quickCcPopoverX = mbRoot.anchorPopoverX(btnCc, 210)
                     }
                     mbRoot.quickCcOpen = next
                 }
@@ -675,15 +675,26 @@ Window {
     }
 
     component MbMenu: Menu {
+        id: mbMenuRoot
+        property real vibX: 0
+        property real vibY: 0
         padding: 5
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-        onAboutToShow: currentIndex = -1
+        onAboutToShow: {
+            currentIndex = -1
+            var pt = parent ? parent.mapToItem(mbRoot.contentItem, x, y) : Qt.point(x, y)
+            vibX = pt.x
+            vibY = pt.y
+        }
         onClosed: currentIndex = -1
         background: GlassSurface {
             implicitWidth: 214
             variant: "popover"
             isDark: mbRoot.isDark
-            glassStyle: settingsStore.glassStyle
+            vibX: mbMenuRoot.vibX
+            vibY: mbMenuRoot.vibY
+            vibW: Screen.width
+            vibH: Screen.height
             radius: 11
         }
     }
@@ -697,7 +708,11 @@ Window {
         }
         MbSep {}
         MbMenuItem {
-            text: "系统设置…"
+            text: "MacGlass 设置…"
+            onTriggered: settingsStore.openSettings("appearance")
+        }
+        MbMenuItem {
+            text: "Windows 系统设置…"
             onTriggered: menuBarController.openSystemSettings()
         }
         MbMenuItem {
@@ -708,10 +723,6 @@ Window {
         MbMenuItem {
             text: mbRoot.isDark ? "切换到浅色外观" : "切换到深色外观"
             onTriggered: dockController.toggleTheme()
-        }
-        MbMenuItem {
-            text: settingsStore.glassStyle === "classic" ? "切换到 Tahoe 液态玻璃" : "切换到经典毛玻璃"
-            onTriggered: dockController.toggleGlassStyle()
         }
         MbMenuItem {
             text: settingsStore.hideWindowsTaskbar ? "显示 Windows 任务栏" : "隐藏 Windows 任务栏"
@@ -823,6 +834,7 @@ Window {
 
     // ---- 内存状态小浮窗（复用 GlassSurface + GlassButton） ----
     Item {
+        id: memPopover
         visible: mbRoot.memPopoverOpen
         x: mbRoot.memPopoverX
         y: mbRoot.barHeight + 4
@@ -833,7 +845,10 @@ Window {
             anchors.fill: parent
             variant: "popover"
             isDark: mbRoot.isDark
-            glassStyle: settingsStore.glassStyle
+            vibX: memPopover.x
+            vibY: memPopover.y
+            vibW: Screen.width
+            vibH: Screen.height
             radius: 12
         }
 
@@ -867,90 +882,39 @@ Window {
 
     // ---- 快捷控制中心小浮窗（复用 GlassSurface + GlassButton） ----
     Item {
+        id: quickCcPopover
         visible: mbRoot.quickCcOpen
         x: mbRoot.quickCcPopoverX
         y: mbRoot.barHeight + 4
-        width: 248
-        height: 206
+        width: 210
+        height: 58
 
         GlassSurface {
             anchors.fill: parent
             variant: "popover"
             isDark: mbRoot.isDark
-            glassStyle: settingsStore.glassStyle
-            radius: 14
+            vibX: quickCcPopover.x
+            vibY: quickCcPopover.y
+            vibW: Screen.width
+            vibH: Screen.height
+            radius: 12
         }
 
-        ColumnLayout {
+        GlassButton {
             anchors.fill: parent
             anchors.margins: 12
-            spacing: 8
-
-            Text {
-                text: "控制中心"
-                color: mbRoot.isDark ? "#FFFFFF" : "#1D1D1F"
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-            }
-
-            GridLayout {
-                Layout.fillWidth: true
-                columns: 2
-                columnSpacing: 8
-                rowSpacing: 8
-
-                GlassButton {
-                    Layout.fillWidth: true
-                    height: 44
-                    radius: 10
-                    active: mbRoot.isDark
-                    text: mbRoot.isDark ? "深色外观" : "浅色外观"
-                    onClicked: dockController.toggleTheme()
-                }
-
-                GlassButton {
-                    Layout.fillWidth: true
-                    height: 44
-                    radius: 10
-                    active: settingsStore.glassStyle !== "classic"
-                    text: settingsStore.glassStyle === "classic" ? "经典毛玻璃" : "Tahoe 液态"
-                    onClicked: dockController.toggleGlassStyle()
-                }
-
-                GlassButton {
-                    Layout.fillWidth: true
-                    height: 44
-                    radius: 10
-                    active: settingsStore.dockAutoHide
-                    text: "自动隐藏 Dock"
-                    onClicked: dockController.toggleAutoHide()
-                }
-
-                GlassButton {
-                    Layout.fillWidth: true
-                    height: 44
-                    radius: 10
-                    active: settingsStore.hideWindowsTaskbar
-                    text: "隐藏任务栏"
-                    onClicked: dockController.toggleHideTaskbar()
-                }
-            }
-
-            GlassButton {
-                Layout.fillWidth: true
-                height: 30
-                radius: 9
-                text: "打开系统设置"
-                onClicked: {
-                    mbRoot.quickCcOpen = false
-                    menuBarController.openSystemSettings()
-                }
+            radius: 9
+            text: "打开 MacGlass 设置"
+            onClicked: {
+                mbRoot.quickCcOpen = false
+                settingsStore.openSettings("appearance")
             }
         }
     }
 
     // ---- 「关于本机」液态玻璃弹窗（复用 GlassSurface） ----
     Item {
+        id: aboutPopover
         visible: mbRoot.aboutOpen
         x: Math.round((mbRoot.width - width) / 2)
         y: mbRoot.barHeight + 48
@@ -961,7 +925,10 @@ Window {
             anchors.fill: parent
             variant: "panel"
             isDark: mbRoot.isDark
-            glassStyle: settingsStore.glassStyle
+            vibX: aboutPopover.x
+            vibY: aboutPopover.y
+            vibW: Screen.width
+            vibH: Screen.height
             radius: 16
         }
 

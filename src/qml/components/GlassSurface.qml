@@ -1,58 +1,100 @@
 import QtQuick
+import QtQuick.Effects
 
-// macOS 26 Tahoe 液态透明玻璃 & 经典毛玻璃公共材质面板（纯 GPU 合成，零帧率抖动）
+// macOS 液态玻璃 & 原版模糊壁纸 Vibrancy 公共面板（纯 GPU 合成，0 卡顿、Win10/11 任意圆角完美裁切）
 Item {
     id: surface
 
     property bool isDark: settingsStore.themeMode !== "light"
-    property string glassStyle: settingsStore.glassStyle // "tahoe" | "classic"
+    property string glassStyle: settingsStore.glassStyle
     property string variant: "panel"                     // "dock" | "panel" | "popover"
     property real radius: 16
-    property color ambientColor: Qt.rgba(120 / 255, 155 / 255, 220 / 255, 1.0)
+    property color ambientColor: wallpaperBlur ? wallpaperBlur.ambientColor : Qt.rgba(120 / 255, 155 / 255, 220 / 255, 1.0)
     property bool showShadow: true
+    property bool nativeBlurActive: false
 
-    readonly property bool isTahoe: glassStyle !== "classic"
+    // 模糊壁纸 Vibrancy 对齐坐标（弹窗相对当前屏幕左上角的逻辑坐标与屏幕尺寸）
+    property bool useWallpaperVibrancy: (variant === "popover" || variant === "panel")
+    property real vibX: 0
+    property real vibY: 0
+    property real vibW: Screen.width
+    property real vibH: Screen.height
 
-    // 根据变体 + 质感 + 深浅色推导基础底色
+    readonly property bool isTahoe: true
+    readonly property bool hasVibrancy: useWallpaperVibrancy && wallpaperBlur && wallpaperBlur.available
+
+    // 1:1 复刻原版：
+    // - Dock：Tahoe 液态透明玻璃
+    // - Popover / Panel（菜单栏下拉菜单、控制中心、内存浮窗、关于本机）：模糊壁纸垫底 + 原版 --menu-tint / --panel-bg 半透明遮罩
     readonly property color tintColor: {
         if (variant === "dock") {
-            if (isTahoe) {
-                return isDark ? Qt.rgba(24 / 255, 28 / 255, 38 / 255, 0.28)
-                              : Qt.rgba(255 / 255, 255 / 255, 255 / 255, 0.26)
-            }
-            return isDark ? Qt.rgba(28 / 255, 28 / 255, 32 / 255, 0.58)
-                          : Qt.rgba(250 / 255, 250 / 255, 252 / 255, 0.56)
+            return isDark ? Qt.rgba(24 / 255, 28 / 255, 38 / 255, 0.28)
+                          : Qt.rgba(255 / 255, 255 / 255, 255 / 255, 0.26)
         }
         if (variant === "popover") {
-            if (isTahoe) {
-                return isDark ? Qt.rgba(26 / 255, 30 / 255, 42 / 255, 0.88)
-                              : Qt.rgba(242 / 255, 245 / 255, 250 / 255, 0.80)
+            if (hasVibrancy) {
+                return isDark ? Qt.rgba(34 / 255, 34 / 255, 38 / 255, 0.78)
+                              : Qt.rgba(246 / 255, 246 / 255, 248 / 255, 0.82)
             }
-            return isDark ? Qt.rgba(36 / 255, 36 / 255, 42 / 255, 0.95)
-                          : Qt.rgba(242 / 255, 244 / 255, 248 / 255, 0.88)
+            return isDark ? Qt.rgba(38 / 255, 38 / 255, 42 / 255, 0.94)
+                          : Qt.rgba(244 / 255, 244 / 255, 246 / 255, 0.95)
         }
-        // panel
-        if (isTahoe) {
-            return isDark ? Qt.rgba(24 / 255, 28 / 255, 40 / 255, 0.86)
-                          : Qt.rgba(244 / 255, 247 / 255, 252 / 255, 0.80)
+        // panel（控制中心 / 关于本机等）
+        if (hasVibrancy) {
+            return isDark ? Qt.rgba(34 / 255, 34 / 255, 40 / 255, 0.80)
+                          : Qt.rgba(244 / 255, 244 / 255, 247 / 255, 0.84)
         }
-        return isDark ? Qt.rgba(30 / 255, 34 / 255, 44 / 255, 0.94)
-                      : Qt.rgba(242 / 255, 244 / 255, 248 / 255, 0.88)
+        return isDark ? Qt.rgba(34 / 255, 34 / 255, 38 / 255, 0.96)
+                      : Qt.rgba(245 / 255, 245 / 255, 247 / 255, 0.96)
     }
 
     readonly property color borderColor: {
-        if (isTahoe) {
-            if (isDark) {
-                return Qt.rgba(1, 1, 1, variant === "dock" ? 0.18 : 0.22)
-            }
-            // 浅色弹窗采用 macOS 经典“外细灰描边 + 内白高光环”，避免白底白边显得死白模糊
-            return variant === "dock" ? Qt.rgba(1, 1, 1, 0.52)
-                                      : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.14)
+        if (variant === "dock") {
+            return isDark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.52)
         }
-        return isDark ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(0, 0, 0, 0.13)
+        return isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.14)
     }
 
-    // 1. 主玻璃底板（不使用无模糊外扩矩形模拟投影，避免出现一圈生硬的透明黑边）
+    // 0. 原版 Vibrancy 模糊桌面壁纸垫底层（GPU MultiEffect 精确圆角遮罩裁切，Win10/11 零锯齿零卡顿）
+    Item {
+        id: vibSource
+        anchors.fill: parent
+        visible: false
+        clip: true
+
+        Image {
+            x: -surface.vibX
+            y: -surface.vibY
+            width: Math.max(1, surface.vibW)
+            height: Math.max(1, surface.vibH)
+            source: surface.hasVibrancy ? wallpaperBlur.imageUrl : ""
+            fillMode: Image.PreserveAspectCrop
+            smooth: true
+            cache: true
+        }
+    }
+
+    Rectangle {
+        id: vibMask
+        anchors.fill: parent
+        radius: surface.radius
+        visible: false
+        antialiasing: true
+        layer.enabled: true
+        layer.smooth: true
+    }
+
+    MultiEffect {
+        visible: surface.hasVibrancy
+        anchors.fill: parent
+        source: vibSource
+        maskEnabled: true
+        maskSource: vibMask
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
+    }
+
+    // 1. 主玻璃底板
     Rectangle {
         id: baseRect
         anchors.fill: parent
@@ -66,67 +108,50 @@ Item {
         Behavior on color { ColorAnimation { duration: 180 } }
         Behavior on border.color { ColorAnimation { duration: 180 } }
 
-        // 2. Tahoe 液态透明折射环境光层（顶部冷白泛光 + 底部次级反光）
+        // 2. Tahoe 液态透明折射环境光层（Dock 保留通透折射泛光；控制中心/弹窗叠加原版极柔和壁纸主色微光）
         Rectangle {
             anchors.fill: parent
             radius: surface.radius
-            opacity: surface.isTahoe ? 1.0 : 0.0
-            visible: opacity > 0.01
+            opacity: surface.variant === "dock" ? 1.0 : 0.65
             antialiasing: true
-            Behavior on opacity { NumberAnimation { duration: 200 } }
 
             gradient: Gradient {
                 GradientStop {
                     position: 0.0
                     color: surface.isDark
-                           ? Qt.rgba(1, 1, 1, surface.variant === "dock" ? 0.15 : 0.14)
-                           : Qt.rgba(1, 1, 1, surface.variant === "dock" ? 0.42 : 0.28)
+                           ? Qt.rgba(1, 1, 1, surface.variant === "dock" ? 0.15 : 0.08)
+                           : Qt.rgba(1, 1, 1, surface.variant === "dock" ? 0.42 : 0.48)
                 }
                 GradientStop {
-                    position: 0.26
+                    position: 0.30
                     color: surface.isDark
-                           ? Qt.rgba(surface.ambientColor.r, surface.ambientColor.g, surface.ambientColor.b, 0.08)
-                           : Qt.rgba(1, 1, 1, 0.08)
+                           ? Qt.rgba(surface.ambientColor.r, surface.ambientColor.g, surface.ambientColor.b, surface.variant === "dock" ? 0.08 : 0.06)
+                           : Qt.rgba(1, 1, 1, 0.06)
                 }
                 GradientStop {
-                    position: 0.58
+                    position: 0.62
                     color: Qt.rgba(1, 1, 1, 0.0)
                 }
                 GradientStop {
                     position: 1.0
-                    color: surface.isDark
-                           ? Qt.rgba(1, 1, 1, 0.08)
-                           : (surface.variant === "dock" ? Qt.rgba(1, 1, 1, 0.22)
-                                                         : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.04))
+                    color: surface.variant === "dock"
+                           ? (surface.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.22))
+                           : Qt.rgba(1, 1, 1, 0.0)
                 }
             }
         }
 
-        // 3. 经典毛玻璃单层柔和顶光
+        // 3. 顶部 1px 玻璃高光描边（原版 --menu-edge / --panel-edge）
         Rectangle {
-            anchors.fill: parent
-            radius: surface.radius
-            opacity: surface.isTahoe ? 0.0 : 1.0
-            visible: opacity > 0.01
-            antialiasing: true
-            Behavior on opacity { NumberAnimation { duration: 200 } }
-
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, surface.isDark ? 0.09 : 0.30) }
-                GradientStop { position: 0.38; color: Qt.rgba(1, 1, 1, 0.0) }
-            }
-        }
-
-        // 4. Tahoe 内层 1px 柔和折射轮廓环（浅色弹窗为亮白内高光，与外层细灰边形成经典立体玻璃轮廓）
-        Rectangle {
-            visible: surface.isTahoe
-            anchors.fill: parent
-            anchors.margins: 1
-            radius: Math.max(0, surface.radius - 1)
-            color: "transparent"
-            border.width: 1
-            border.color: surface.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(1, 1, 1, 0.62)
-            antialiasing: true
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: Math.max(8, surface.radius * 0.55)
+            anchors.rightMargin: Math.max(8, surface.radius * 0.55)
+            anchors.topMargin: 1
+            height: 1
+            color: surface.isDark ? Qt.rgba(1, 1, 1, 0.16)
+                                  : Qt.rgba(1, 1, 1, 0.85)
         }
     }
 }
