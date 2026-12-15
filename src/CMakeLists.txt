@@ -12,8 +12,12 @@ qt_add_executable(MacGlass WIN32
     platform/AppIconProvider.cpp
     platform/DockBlurOverlay.h
     platform/DockBlurOverlay.cpp
+    platform/NotificationListener.h
+    platform/NotificationListener.cpp
     platform/TaskbarManager.h
     platform/TaskbarManager.cpp
+    platform/TrayHost.h
+    platform/TrayHost.cpp
     platform/Win32Window.h
     platform/Win32Window.cpp
     platform/WindowManager.h
@@ -50,11 +54,13 @@ target_link_libraries(MacGlass PRIVATE
     Qt6::Network
     Qt6::Quick
     Qt6::QuickControls2
+    Qt6::Sql
     Qt6::Svg
     nlohmann_json::nlohmann_json
     dwmapi
     shell32
     ole32
+    oleaut32
     user32
 )
 

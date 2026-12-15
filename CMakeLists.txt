@@ -16,6 +16,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Network
     Quick
     QuickControls2
+    Sql
     Svg
 )
 find_package(nlohmann_json REQUIRED)

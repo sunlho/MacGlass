@@ -6,6 +6,7 @@
 
 #include "core/SettingsStore.h"
 #include "platform/TaskbarManager.h"
+#include "platform/TrayHost.h"
 #include "platform/WindowManager.h"
 
 namespace macglass {
@@ -20,7 +21,8 @@ class DockController : public QObject {
 
 public:
     DockController(SettingsStore* settings, WindowManager* windowManager,
-                   TaskbarManager* taskbarManager, QObject* parent = nullptr);
+                   TaskbarManager* taskbarManager, TrayHost* trayHost = nullptr,
+                   QObject* parent = nullptr);
 
     QVariantList pinnedItems() const { return m_pinnedItems; }
     QVariantList runningItems() const { return m_runningItems; }
@@ -64,6 +66,7 @@ private:
     SettingsStore* m_settings = nullptr;
     WindowManager* m_windowManager = nullptr;
     TaskbarManager* m_taskbarManager = nullptr;
+    TrayHost* m_trayHost = nullptr;
     QTimer m_pollTimer;
 
     QVariantList m_pinnedItems;

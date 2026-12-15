@@ -324,6 +324,88 @@ Window {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
 
+            // 原生接管的系统托盘图标条（微信 / QQ / Clash / 飞书等）
+            Row {
+                id: trayStrip
+                visible: trayHost.icons.length > 0
+                spacing: 1
+                height: mbRoot.barHeight
+
+                Repeater {
+                    model: trayHost.icons
+                    delegate: Item {
+                        id: trayCell
+                        width: 24
+                        height: mbRoot.barHeight
+
+                        function syncRect() {
+                            var p = trayCell.mapToItem(mbRoot.contentItem, 0, 0)
+                            var dpr = Screen.devicePixelRatio || 1.0
+                            var l = Math.round((mbRoot.x + p.x) * dpr)
+                            var t = Math.round((mbRoot.y + p.y) * dpr)
+                            var r = Math.round((mbRoot.x + p.x + trayCell.width) * dpr)
+                            var b = Math.round((mbRoot.y + p.y + trayCell.height) * dpr)
+                            trayHost.updateIconRect(modelData.id, l, t, r, b)
+                        }
+
+                        Component.onCompleted: syncRect()
+                        onXChanged: syncRect()
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 22
+                            height: 20
+                            radius: 5
+                            color: trayMouse.pressed ? mbRoot.barPillColor : "transparent"
+                        }
+
+                        Image {
+                            anchors.centerIn: parent
+                            width: 15
+                            height: 15
+                            source: modelData.iconUrl || ""
+                            sourceSize.width: 32
+                            sourceSize.height: 32
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            smooth: true
+                            mipmap: true
+                        }
+
+                        ToolTip.visible: trayMouse.containsMouse && (modelData.tip || "").length > 0
+                        ToolTip.delay: 450
+                        ToolTip.text: modelData.tip || ""
+
+                        MouseArea {
+                            id: trayMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: function(mouse) {
+                                trayCell.syncRect()
+                                var p = trayCell.mapToItem(mbRoot.contentItem, trayCell.width / 2, mbRoot.barHeight)
+                                var dpr = Screen.devicePixelRatio || 1.0
+                                var px = Math.round((mbRoot.x + p.x) * dpr)
+                                var py = Math.round((mbRoot.y + p.y) * dpr)
+                                trayHost.clickIcon(
+                                    modelData.id,
+                                    mouse.button === Qt.RightButton ? "right" : "left",
+                                    px, py, false)
+                            }
+                            onDoubleClicked: function(mouse) {
+                                if (mouse.button !== Qt.LeftButton) return
+                                trayCell.syncRect()
+                                var p = trayCell.mapToItem(mbRoot.contentItem, trayCell.width / 2, mbRoot.barHeight)
+                                var dpr = Screen.devicePixelRatio || 1.0
+                                var px = Math.round((mbRoot.x + p.x) * dpr)
+                                var py = Math.round((mbRoot.y + p.y) * dpr)
+                                trayHost.clickIcon(modelData.id, "double", px, py, false)
+                            }
+                        }
+                    }
+                }
+            }
+
             // 内存占用
             BarTextButton {
                 id: btnMem

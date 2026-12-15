@@ -75,7 +75,7 @@
   - Wi-Fi / 蓝牙状态与开关（WlanAPI / WinRT，替代 `win32-bridge-wifi.cs`）
   - 亮度控制（DDC/CI & WMI）、电池状态、CPU/内存占用（替代 `win32-bridge-perf.cs`）
 - [ ] **系统媒体控制（SMTC）**：用 C++/WinRT 直接读取正在播放曲目、封面与播放控制（替代 `services/smtc-reader.ps1`）
-- [ ] **Windows 通知监听**：用 C++/WinRT `UserNotificationListener` 读取系统通知（替代 `services/notif-helper.ps1`）
+- [x] **Windows 通知监听**：用纯 Qt6 SQLite 只读监听 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`，实时解析 Toast XML 并推送微信/QQ/飞书/系统通知到灵动岛（点击唤起对应窗口，零 PowerShell 依赖）
 - [x] **任务栏隐藏与恢复**：原生隐藏/保护 `Shell_TrayWnd` 与 `Shell_SecondaryTrayWnd`，退出时无条件还原（替代 `win32-bridge-hide.cs`、`taskbarguard.cs`）
 - [ ] **全屏与前台应用监测**：`SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` 实时感知前台窗口变化与全屏游戏/视频状态
 
@@ -84,7 +84,8 @@
   - [x] 24px 透明顶栏（覆盖最大化窗口自动切换实底）、左侧徽标系统菜单、当前前台应用名、文件/编辑/显示/窗口/帮助下拉菜单
   - [x] 右侧物理内存占用监控、电池电量、搜索入口、快捷控制中心、实时中文日期时钟、「关于本机」弹窗
   - [x] 官方 `ABE_TOP` AppBar 顶部 24 DIP 占位（桌面图标自动按网格下移不遮挡，普通最大化贴菜单栏正下方，仅真全屏收起），退出自动 `ABM_REMOVE` 还原
-  - [ ] 后续增强：多显示器副屏菜单栏同步、系统托盘接管图标迁移（Phase 5）
+  - [x] 原生 `TrayHost` 系统托盘接管（`src/platform/TrayHost`）：截获 `Shell_NotifyIcon` `WM_COPYDATA` 并原样转发给 Explorer，顶部菜单栏右侧实时展示托盘图标并支持左/右键/双击与灵动岛一键唤起藏进托盘的微信/QQ/飞书
+  - [ ] 后续增强：多显示器副屏菜单栏同步、托盘原生右键菜单换皮（Phase 5）
 - [x] **程序坞（Dock）**（第 1 批核心可用与视觉对齐已完成，纯 Qt6/C++ 原生，零 `win32-bridge.exe` 依赖）：
   - [x] 三段式布局（固定应用 / 运行中应用 / 最小化窗口 + 下载 + 废纸篓）
   - [x] 1:1 复刻原版排布引擎（`46ms/88ms/14ms` 指数平滑、纯 GPU 刚体缩放、启动滑入/退出滑出/新应用弹入动画）

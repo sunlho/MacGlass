@@ -22,10 +22,12 @@
 
 namespace macglass {
 
-IslandController::IslandController(QString smtcScriptPath, WindowManager* windowManager, QObject* parent)
+IslandController::IslandController(QString smtcScriptPath, WindowManager* windowManager,
+                                   TrayHost* trayHost, QObject* parent)
     : QObject(parent)
     , m_smtcScriptPath(std::move(smtcScriptPath))
     , m_windowManager(windowManager)
+    , m_trayHost(trayHost)
 {
     // 1. SMTC 常驻轮询（每 2 秒读一次，单进程常驻几乎 0 CPU）
     connect(&m_smtcProc, &QProcess::readyReadStandardOutput, this, &IslandController::onSmtcStdout);
@@ -56,6 +58,11 @@ IslandController::IslandController(QString smtcScriptPath, WindowManager* window
     m_alertTimer.setSingleShot(true);
     m_alertTimer.setInterval(4500);
     connect(&m_alertTimer, &QTimer::timeout, this, &IslandController::dismissAlert);
+
+    // 4.5 未读消息自动清除监测（当用户切回对应应用前台时自动清除灵动岛未读胶囊）
+    m_unreadFgTimer.setInterval(650);
+    connect(&m_unreadFgTimer, &QTimer::timeout, this, &IslandController::pollForegroundUnread);
+    m_unreadFgTimer.start();
 
     // 5. 本地 AI 通知 HTTP 接口：POST http://127.0.0.1:43821/notify/<source>
     startNotifyServer();
@@ -416,10 +423,192 @@ void IslandController::onNotifyHttpConnection()
 
 void IslandController::pushAlert(const QString& title, const QString& body, const QString& accent)
 {
-    m_alertQueue.enqueue(AlertItem{title, body, accent});
+    m_alertQueue.enqueue(AlertItem{title, body, accent, {}, {}, {}, {}, 0});
     if (!m_alertVisible) {
         showNextAlert();
     }
+}
+
+void IslandController::pushSystemNotification(const SystemNotification& notif)
+{
+    // 1. 记录到常驻未读消息列表（最新置顶，最多保留 3 个应用；alert 结束后缩回紧凑态继续提醒）
+    const QString key = !notif.processName.isEmpty() ? notif.processName.toLower() : notif.appName.toLower();
+    if (!key.isEmpty()) {
+        for (int i = m_unreadApps.size() - 1; i >= 0; --i) {
+            if (m_unreadApps[i].toMap().value(QStringLiteral("key")).toString() == key) {
+                m_unreadApps.removeAt(i);
+            }
+        }
+        QVariantMap entry;
+        entry.insert(QStringLiteral("key"), key);
+        entry.insert(QStringLiteral("appName"), notif.appName.isEmpty() ? notif.title : notif.appName);
+        entry.insert(QStringLiteral("iconUrl"), notif.iconUrl);
+        entry.insert(QStringLiteral("accent"), notif.accentColor.isEmpty() ? QStringLiteral("#0A84FF") : notif.accentColor);
+        entry.insert(QStringLiteral("processName"), notif.processName);
+        entry.insert(QStringLiteral("exePath"), notif.exePath);
+        entry.insert(QStringLiteral("hwnd"), notif.hwnd);
+        m_unreadApps.prepend(entry);
+        while (m_unreadApps.size() > 3) {
+            m_unreadApps.removeLast();
+        }
+        emit unreadChanged();
+    }
+
+    // 2. 弹出放大通知横幅（~4.2s 后不点击自动缩回紧凑态继续显示未读）
+    m_alertQueue.enqueue(AlertItem{
+        notif.title,
+        notif.body,
+        notif.accentColor.isEmpty() ? QStringLiteral("#0A84FF") : notif.accentColor,
+        notif.iconUrl,
+        notif.appName,
+        notif.processName,
+        notif.exePath,
+        notif.hwnd,
+    });
+    if (!m_alertVisible) {
+        showNextAlert();
+    }
+}
+
+QString IslandController::latestUnreadLabel() const
+{
+    if (m_unreadApps.isEmpty()) {
+        return {};
+    }
+    return m_unreadApps.first().toMap().value(QStringLiteral("appName")).toString();
+}
+
+void IslandController::activateAppByInfo(quint64 hwnd, const QString& proc, const QString& exe, const QString& appName)
+{
+    if (!m_windowManager) {
+        return;
+    }
+
+    const QString procLower = proc.toLower();
+    const bool isWeChat = (procLower == QLatin1String("weixin") || procLower == QLatin1String("wechat"));
+    // 1:1 原版 win32-bridge.cs IsDuplicateLoginApp：微信/QQ/企业微信/钉钉绝不重新 ShellExecute（否则会多开新登录窗口！）
+    const bool isDupLoginApp = isWeChat
+        || procLower == QLatin1String("qq")
+        || procLower == QLatin1String("tim")
+        || procLower == QLatin1String("wxwork")
+        || procLower == QLatin1String("dingtalk");
+
+    // 1. 优先用 TrayHost 直接向托盘消息窗投递左键点击（1:1 原版 pressTray + ClickNow wake=true，微信 4.x / QQ / 飞书藏进托盘秒开）
+    if (isDupLoginApp && m_trayHost && !procLower.isEmpty() && m_trayHost->wakeByProcess(procLower)) {
+        return;
+    }
+
+    // 2. 1:1 原版 WakeApp（Tier1 可见/最小化主窗 → Tier2 微信热键 → Tier3 UIA 点击系统托盘图标）
+    if (!procLower.isEmpty() && m_windowManager->wakeAppByProcess(procLower, appName)) {
+        return;
+    }
+
+    // 3. 兜底再试一次 TrayHost（非 dupLogin 但缩进托盘的软件，如 Clash / 网易云 / Steam）
+    if (!isDupLoginApp && m_trayHost && !procLower.isEmpty() && m_trayHost->wakeByProcess(procLower)) {
+        return;
+    }
+
+    if (hwnd != 0 && !isWeChat) {
+        m_windowManager->focusWindow(hwnd);
+#ifdef _WIN32
+        HWND h = reinterpret_cast<HWND>(static_cast<quintptr>(hwnd));
+        if (IsWindow(h) && IsWindowVisible(h) && !IsIconic(h)) {
+            return;
+        }
+#endif
+    }
+
+    if (!isDupLoginApp && !exe.isEmpty()) {
+        m_windowManager->launchTarget(exe);
+    }
+}
+
+void IslandController::removeUnreadByProcess(const QString& proc)
+{
+    if (proc.isEmpty() || m_unreadApps.isEmpty()) {
+        return;
+    }
+    const QString lower = proc.toLower();
+    bool removed = false;
+    for (int i = m_unreadApps.size() - 1; i >= 0; --i) {
+        const QString p = m_unreadApps[i].toMap().value(QStringLiteral("processName")).toString().toLower();
+        if (p == lower
+            || (p == QLatin1String("weixin") && (lower == QLatin1String("wechat") || lower == QLatin1String("weixin")))
+            || (p == QLatin1String("wechat") && (lower == QLatin1String("wechat") || lower == QLatin1String("weixin")))) {
+            m_unreadApps.removeAt(i);
+            removed = true;
+        }
+    }
+    if (removed) {
+        emit unreadChanged();
+    }
+}
+
+void IslandController::activateCurrentAlert()
+{
+    const quint64 hwnd = m_alertHwnd;
+    const QString proc = m_alertProcessName;
+    const QString exe = m_alertExePath;
+    const QString appName = m_alertAppName;
+    dismissAlert();
+    removeUnreadByProcess(proc);
+    activateAppByInfo(hwnd, proc, exe, appName);
+}
+
+void IslandController::openLatestUnread()
+{
+    if (m_unreadApps.isEmpty()) {
+        return;
+    }
+    const QVariantMap top = m_unreadApps.takeFirst().toMap();
+    emit unreadChanged();
+    activateAppByInfo(
+        top.value(QStringLiteral("hwnd")).toULongLong(),
+        top.value(QStringLiteral("processName")).toString(),
+        top.value(QStringLiteral("exePath")).toString(),
+        top.value(QStringLiteral("appName")).toString());
+}
+
+void IslandController::clearUnread()
+{
+    if (m_unreadApps.isEmpty()) {
+        return;
+    }
+    m_unreadApps.clear();
+    emit unreadChanged();
+}
+
+void IslandController::pollForegroundUnread()
+{
+#ifdef _WIN32
+    if (m_unreadApps.isEmpty()) {
+        return;
+    }
+    HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindow(fg) || IsIconic(fg)) {
+        return;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    if (pid == 0 || pid == GetCurrentProcessId()) {
+        return;
+    }
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) {
+        return;
+    }
+    wchar_t buf[MAX_PATH * 2] = {};
+    DWORD len = static_cast<DWORD>(std::size(buf));
+    QString exe;
+    if (QueryFullProcessImageNameW(h, 0, buf, &len) && len > 0) {
+        exe = QString::fromWCharArray(buf, static_cast<int>(len));
+    }
+    CloseHandle(h);
+    const QString proc = QFileInfo(exe).completeBaseName().toLower();
+    if (!proc.isEmpty()) {
+        removeUnreadByProcess(proc);
+    }
+#endif
 }
 
 void IslandController::showNextAlert()
@@ -435,7 +624,14 @@ void IslandController::showNextAlert()
     m_alertTitle = item.title;
     m_alertBody = item.body;
     m_alertAccent = item.accent;
+    m_alertIconUrl = item.iconUrl;
+    m_alertAppName = item.appName;
+    m_alertProcessName = item.processName;
+    m_alertExePath = item.exePath;
+    m_alertHwnd = item.hwnd;
     m_alertVisible = true;
+    // 较长消息停留 5.5 秒，短消息 4.2 秒
+    m_alertTimer.setInterval(item.body.size() > 22 ? 5500 : 4200);
     m_alertTimer.start();
     emit alertChanged();
 }

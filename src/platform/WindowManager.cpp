@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QSet>
 #include <QStandardPaths>
 
 #ifdef _WIN32
@@ -11,7 +12,9 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include <uiautomation.h>
 
 namespace {
 
@@ -172,6 +175,112 @@ BOOL CALLBACK enumWindowsProc(HWND hwnd, LPARAM lParam)
     return TRUE;
 }
 
+bool isHiddenShowUnsafeApp(const QString& procLower)
+{
+    // 1:1 原版 win32-bridge.cs IsHiddenShowUnsafeApp：
+    // 这些托盘软件缩进托盘（vis=False）后，外部强行 ShowWindow(SW_SHOW) 打不开或只拉出残缺窗，必须走热键或 UIA 点托盘图标
+    static const QSet<QString> kUnsafe = {
+        QStringLiteral("wegame"), QStringLiteral("tgp_daemon"), QStringLiteral("gameviewer"),
+        QStringLiteral("steam"), QStringLiteral("qq"), QStringLiteral("tim"),
+        QStringLiteral("weixin"), QStringLiteral("wechat"), QStringLiteral("wxwork"),
+        QStringLiteral("cloudmusic"), QStringLiteral("qqmusic"), QStringLiteral("douyin"),
+        QStringLiteral("feishu"), QStringLiteral("dingtalk"), QStringLiteral("huya"),
+        QStringLiteral("leigod"), QStringLiteral("todesk"), QStringLiteral("clash-verge"),
+    };
+    return kUnsafe.contains(procLower);
+}
+
+void sendThreeKeyCombo(WORD k1, WORD k2, WORD k3)
+{
+    INPUT in[6]{};
+    in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = k1;
+    in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = k2;
+    in[2].type = INPUT_KEYBOARD; in[2].ki.wVk = k3;
+    in[3].type = INPUT_KEYBOARD; in[3].ki.wVk = k3; in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[4].type = INPUT_KEYBOARD; in[4].ki.wVk = k2; in[4].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[5].type = INPUT_KEYBOARD; in[5].ki.wVk = k1; in[5].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(6, in, sizeof(INPUT));
+}
+
+// 1:1 原版 win32-bridge.cs TryInvokeTrayIconByUia：通过 Windows UI Automation 点击系统托盘区里的应用图标
+bool tryInvokeTrayIconByUia(const QString& appName, const QString& procName)
+{
+    const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool needUninit = SUCCEEDED(hrCo);
+
+    bool invoked = false;
+    IUIAutomation* uia = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_IUIAutomation, reinterpret_cast<void**>(&uia)))
+        && uia) {
+        const HWND roots[] = {
+            FindWindowW(L"Shell_TrayWnd", nullptr),
+            FindWindowW(L"NotifyIconOverflowWindow", nullptr),
+            FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr),
+        };
+
+        VARIANT varBtn;
+        VariantInit(&varBtn);
+        varBtn.vt = VT_I4;
+        varBtn.lVal = UIA_ButtonControlTypeId;
+        IUIAutomationCondition* btnCond = nullptr;
+        uia->CreatePropertyCondition(UIA_ControlTypePropertyId, varBtn, &btnCond);
+
+        if (btnCond) {
+            for (HWND rootHwnd : roots) {
+                if (!rootHwnd || invoked) {
+                    continue;
+                }
+                IUIAutomationElement* rootEl = nullptr;
+                if (FAILED(uia->ElementFromHandle(rootHwnd, &rootEl)) || !rootEl) {
+                    continue;
+                }
+                IUIAutomationElementArray* arr = nullptr;
+                if (SUCCEEDED(rootEl->FindAll(TreeScope_Descendants, btnCond, &arr)) && arr) {
+                    int count = 0;
+                    arr->get_Length(&count);
+                    for (int i = 0; i < count && !invoked; ++i) {
+                        IUIAutomationElement* btn = nullptr;
+                        if (FAILED(arr->GetElement(i, &btn)) || !btn) {
+                            continue;
+                        }
+                        BSTR bName = nullptr;
+                        if (SUCCEEDED(btn->get_CurrentName(&bName)) && bName) {
+                            const QString bn = QString::fromWCharArray(bName);
+                            SysFreeString(bName);
+                            const bool match = (!appName.isEmpty() && bn.contains(appName, Qt::CaseInsensitive))
+                                || (!procName.isEmpty() && bn.contains(procName, Qt::CaseInsensitive))
+                                || ((procName == QLatin1String("weixin") || procName == QLatin1String("wechat"))
+                                    && (bn.contains(QStringLiteral("微信")) || bn.contains(QLatin1String("WeChat"), Qt::CaseInsensitive)
+                                        || bn.contains(QLatin1String("Weixin"), Qt::CaseInsensitive)));
+                            if (match) {
+                                IUIAutomationInvokePattern* inv = nullptr;
+                                if (SUCCEEDED(btn->GetCurrentPatternAs(UIA_InvokePatternId,
+                                                                       IID_IUIAutomationInvokePattern,
+                                                                       reinterpret_cast<void**>(&inv)))
+                                    && inv) {
+                                    invoked = SUCCEEDED(inv->Invoke());
+                                    inv->Release();
+                                }
+                            }
+                        }
+                        btn->Release();
+                    }
+                    arr->Release();
+                }
+                rootEl->Release();
+            }
+            btnCond->Release();
+        }
+        uia->Release();
+    }
+
+    if (needUninit) {
+        CoUninitialize();
+    }
+    return invoked;
+}
+
 } // namespace
 #endif
 
@@ -204,14 +313,18 @@ bool WindowManager::focusWindow(quint64 hwndVal) const
     }
 
     if (IsIconic(hwnd)) {
-        // 对微信/Electron 等自绘标题栏窗口，先发 SC_RESTORE 再 ShowWindow(SW_RESTORE) 最稳妥
+        // 对微信/Electron 等自绘标题栏窗口，先发 SC_RESTORE 再 ShowWindowAsync(SW_RESTORE) 并短暂等待异步还原生效
         DWORD_PTR res = 0;
         SendMessageTimeoutW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0, SMTO_ABORTIFHUNG, 250, &res);
         ShowWindowAsync(hwnd, SW_RESTORE);
-        ShowWindow(hwnd, SW_RESTORE);
+        for (int wi = 0; wi < 15 && IsIconic(hwnd); ++wi) {
+            Sleep(10);
+        }
     } else if (!IsWindowVisible(hwnd)) {
         ShowWindowAsync(hwnd, SW_SHOW);
-        ShowWindow(hwnd, SW_SHOW);
+        for (int wi = 0; wi < 10 && !IsWindowVisible(hwnd); ++wi) {
+            Sleep(10);
+        }
     }
 
     // 解除 Windows 前台锁限制：AttachThreadInput + 轻触 Alt 键
@@ -253,6 +366,136 @@ bool WindowManager::focusWindow(quint64 hwndVal) const
     return ok;
 #else
     Q_UNUSED(hwndVal);
+    return false;
+#endif
+}
+
+bool WindowManager::wakeAppByProcess(const QString& processName, const QString& appName) const
+{
+#ifdef _WIN32
+    const QString target = processName.trimmed().toLower();
+    if (target.isEmpty()) {
+        return false;
+    }
+    const bool isWeChat = (target == QLatin1String("weixin") || target == QLatin1String("wechat"));
+
+    struct SearchCtx {
+        QString target;
+        bool isWeChat = false;
+        HWND bestVisible = nullptr;
+        HWND bestHidden = nullptr;
+        int bestHiddenArea = 0;
+    } ctx{target, isWeChat, nullptr, nullptr, 0};
+
+    EnumWindows(
+        [](HWND hwnd, LPARAM lp) -> BOOL {
+            auto* c = reinterpret_cast<SearchCtx*>(lp);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (pid == 0 || pid == GetCurrentProcessId()) {
+                return TRUE;
+            }
+            const QString exe = queryProcessPath(pid);
+            const QString proc = QFileInfo(exe).completeBaseName().toLower();
+            const bool match = (proc == c->target)
+                || (c->isWeChat && (proc == QLatin1String("weixin") || proc == QLatin1String("wechat")));
+            if (!match) {
+                return TRUE;
+            }
+
+            wchar_t titleBuf[256] = {};
+            const int tLen = GetWindowTextW(hwnd, titleBuf, static_cast<int>(std::size(titleBuf)));
+            if (tLen <= 0) {
+                return TRUE;
+            }
+            const QString title = QString::fromWCharArray(titleBuf, tLen).trimmed();
+            if (title.isEmpty()
+                || title.contains(QLatin1String("MessageWindow"), Qt::CaseInsensitive)
+                || title.compare(QLatin1String("Default IME"), Qt::CaseInsensitive) == 0
+                || title.compare(QLatin1String("MSCTFIME UI"), Qt::CaseInsensitive) == 0) {
+                return TRUE;
+            }
+
+            wchar_t clsBuf[128] = {};
+            GetClassNameW(hwnd, clsBuf, static_cast<int>(std::size(clsBuf)));
+            const QString cls = QString::fromWCharArray(clsBuf);
+            if (cls.contains(QLatin1String("TrayIcon"), Qt::CaseInsensitive)
+                || cls.contains(QLatin1String("MessageWindow"), Qt::CaseInsensitive)) {
+                return TRUE;
+            }
+
+            const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_TOOLWINDOW) != 0) {
+                return TRUE;
+            }
+
+            if (IsWindowVisible(hwnd)) {
+                if (!c->bestVisible) {
+                    c->bestVisible = hwnd;
+                }
+                return TRUE;
+            }
+
+            RECT rc{};
+            if (GetWindowRect(hwnd, &rc)) {
+                const int w = rc.right - rc.left;
+                const int h = rc.bottom - rc.top;
+                if (w >= 240 && h >= 180) {
+                    const int area = w * h;
+                    if (area > c->bestHiddenArea) {
+                        c->bestHidden = hwnd;
+                        c->bestHiddenArea = area;
+                    }
+                }
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+
+    // Tier 1: 已有可见或最小化主窗口 → 直接还原置前
+    if (ctx.bestVisible) {
+        return focusWindow(reinterpret_cast<quint64>(ctx.bestVisible));
+    }
+
+    // 非托盘隐藏受限应用，有隐藏主窗口时可直接 SW_SHOW
+    if (ctx.bestHidden && !isHiddenShowUnsafeApp(target)) {
+        if (focusWindow(reinterpret_cast<quint64>(ctx.bestHidden))) {
+            return true;
+        }
+    }
+
+    // Tier 2 (1:1 原版 WakeApp): 微信已登录但藏进托盘 → 发 SendInput(Ctrl+Alt+W) 并检查主窗是否出现
+    if (isWeChat) {
+        sendThreeKeyCombo(VK_CONTROL, VK_MENU, 'W');
+        if (ctx.bestHidden) {
+            for (int i = 0; i < 18; ++i) {
+                if (IsWindowVisible(ctx.bestHidden) && !IsIconic(ctx.bestHidden)) {
+                    focusWindow(reinterpret_cast<quint64>(ctx.bestHidden));
+                    return true;
+                }
+                Sleep(15);
+            }
+        }
+    }
+
+    // Tier 3 (1:1 原版 WakeApp TryInvokeTrayIconByUia): 直接通过 UI Automation 点击系统托盘区里的图标
+    if (tryInvokeTrayIconByUia(appName, target)) {
+        if (ctx.bestHidden) {
+            for (int i = 0; i < 20; ++i) {
+                if (IsWindowVisible(ctx.bestHidden) && !IsIconic(ctx.bestHidden)) {
+                    focusWindow(reinterpret_cast<quint64>(ctx.bestHidden));
+                    break;
+                }
+                Sleep(20);
+            }
+        }
+        return true;
+    }
+
+    return false;
+#else
+    Q_UNUSED(processName);
+    Q_UNUSED(appName);
     return false;
 #endif
 }

@@ -26,6 +26,8 @@ public:
     QVector<NativeWindowInfo> enumerateWindows() const;
 
     Q_INVOKABLE bool focusWindow(quint64 hwnd) const;
+    // 1:1 原版 win32-bridge.cs WakeApp（Tier1 可见/最小化主窗 → Tier2 微信 Ctrl+Alt+W → Tier3 UIA 点击系统托盘图标）
+    Q_INVOKABLE bool wakeAppByProcess(const QString& processName, const QString& appName = {}) const;
     Q_INVOKABLE bool minimizeWindow(quint64 hwnd) const;
     Q_INVOKABLE bool closeWindow(quint64 hwnd) const;
     Q_INVOKABLE bool launchTarget(const QString& target) const;

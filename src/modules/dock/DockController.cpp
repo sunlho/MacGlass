@@ -24,13 +24,18 @@
 namespace macglass {
 
 DockController::DockController(SettingsStore* settings, WindowManager* windowManager,
-                               TaskbarManager* taskbarManager, QObject* parent)
+                               TaskbarManager* taskbarManager, TrayHost* trayHost,
+                               QObject* parent)
     : QObject(parent)
     , m_settings(settings)
     , m_windowManager(windowManager)
     , m_taskbarManager(taskbarManager)
+    , m_trayHost(trayHost)
 {
     connect(m_settings, &SettingsStore::pinnedAppsChanged, this, &DockController::refreshNow);
+    if (m_trayHost) {
+        connect(m_trayHost, &TrayHost::iconsChanged, this, &DockController::refreshNow);
+    }
     connect(m_settings, &SettingsStore::settingsChanged, this, [this]() {
         if (m_taskbarManager && m_settings) {
             m_taskbarManager->setHidden(m_settings->hideWindowsTaskbar());
@@ -124,7 +129,11 @@ void DockController::refreshNow()
     QVariantList nextPinned;
     QSet<QString> matchedProcs;
     for (const auto& app : m_settings->pinnedApps()) {
-        const QString matchKey = app.processMatch.toLower();
+        const QString matchKey = !app.processMatch.isEmpty()
+            ? app.processMatch.toLower()
+            : (!app.target.startsWith(QLatin1String("__"))
+                   ? QFileInfo(app.target).completeBaseName().toLower()
+                   : QString());
         bool running = false;
         quint64 activeHwnd = 0;
         QString matchedExe;
@@ -144,6 +153,11 @@ void DockController::refreshNow()
             if (activeHwnd == 0 && !procWins.isEmpty()) {
                 activeHwnd = procWins.first().hwnd;
             }
+        }
+        // 若应用已缩进系统托盘（无可见窗口），同样点亮运行小圆点（1:1 原版 matchingTray）
+        if (!running && m_trayHost && !matchKey.isEmpty() && m_trayHost->hasProcess(matchKey)) {
+            running = true;
+            matchedProcs.insert(matchKey);
         }
 
         QString iconUrl;
@@ -300,13 +314,29 @@ void DockController::refreshNow()
 
 void DockController::activatePinned(const QString& id, const QString& target, quint64 hwnd)
 {
-    Q_UNUSED(id);
     if (target.startsWith(QLatin1String("__"))) {
         emit virtualTargetTriggered(target);
         return;
     }
     if (hwnd != 0 && m_windowManager->focusWindow(hwnd)) {
         return;
+    }
+    // 优先通过 TrayHost 唤醒藏进系统托盘的应用（如微信 4.x / QQ / 飞书 / Clash，不重复启动多开登录窗）
+    if (m_trayHost) {
+        QString proc;
+        for (const auto& app : m_settings->pinnedApps()) {
+            if (app.id == id) {
+                proc = app.processMatch.toLower();
+                break;
+            }
+        }
+        if (proc.isEmpty()) {
+            proc = QFileInfo(target).completeBaseName().toLower();
+        }
+        if (!proc.isEmpty() && m_trayHost->wakeByProcess(proc)) {
+            QTimer::singleShot(300, this, &DockController::refreshNow);
+            return;
+        }
     }
     m_windowManager->launchTarget(target);
     QTimer::singleShot(800, this, &DockController::refreshNow);

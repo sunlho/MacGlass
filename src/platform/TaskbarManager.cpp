@@ -58,11 +58,30 @@ void CALLBACK taskbarWinEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
     }
 }
 
+// 查找资源管理器真正的 Shell_TrayWnd（跳过本进程 TrayHost 注册的假 Shell_TrayWnd）
+HWND findRealExplorerTray()
+{
+    const DWORD selfPid = GetCurrentProcessId();
+    HWND after = nullptr;
+    for (int guard = 0; guard < 32; ++guard) {
+        after = FindWindowExW(nullptr, after, L"Shell_TrayWnd", nullptr);
+        if (!after) {
+            break;
+        }
+        DWORD pid = 0;
+        GetWindowThreadProcessId(after, &pid);
+        if (pid != 0 && pid != selfPid) {
+            return after;
+        }
+    }
+    return nullptr;
+}
+
 bool queryTaskbarAutoHide()
 {
     APPBARDATA abd{};
     abd.cbSize = sizeof(abd);
-    abd.hWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
+    abd.hWnd = findRealExplorerTray();
     const UINT_PTR state = SHAppBarMessage(ABM_GETSTATE, &abd);
     return (state & ABS_AUTOHIDE) != 0;
 }
@@ -71,7 +90,7 @@ void setTaskbarAutoHide(bool on)
 {
     APPBARDATA abd{};
     abd.cbSize = sizeof(abd);
-    abd.hWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
+    abd.hWnd = findRealExplorerTray();
     const UINT_PTR cur = SHAppBarMessage(ABM_GETSTATE, &abd);
     abd.lParam = static_cast<LPARAM>((cur & ABS_ALWAYSONTOP) | (on ? ABS_AUTOHIDE : 0));
     SHAppBarMessage(ABM_SETSTATE, &abd);
@@ -92,7 +111,7 @@ void setAllTaskbarsVisible(bool visible, bool sync = false)
             }
         }
     };
-    apply(FindWindowW(L"Shell_TrayWnd", nullptr));
+    apply(findRealExplorerTray());
     HWND secBar = nullptr;
     while ((secBar = FindWindowExW(nullptr, secBar, L"Shell_SecondaryTrayWnd", nullptr)) != nullptr) {
         apply(secBar);
@@ -168,7 +187,7 @@ TaskbarManager::~TaskbarManager()
 void TaskbarManager::rehookExplorer()
 {
 #ifdef _WIN32
-    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    HWND tray = findRealExplorerTray();
     DWORD pid = 0;
     if (tray) {
         GetWindowThreadProcessId(tray, &pid);

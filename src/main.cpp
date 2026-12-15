@@ -12,7 +12,9 @@
 #include "modules/menubar/MenuBarController.h"
 #include "platform/AppIconProvider.h"
 #include "platform/DockBlurOverlay.h"
+#include "platform/NotificationListener.h"
 #include "platform/TaskbarManager.h"
+#include "platform/TrayHost.h"
 #include "platform/Win32Window.h"
 #include "platform/WindowManager.h"
 #include "platform/WindowThumbnailProvider.h"
@@ -40,20 +42,28 @@ int main(int argc, char* argv[])
     macglass::SettingsStore settingsStore(config.userDataDir());
     macglass::Win32Window win32Window;
     macglass::TaskbarManager taskbarManager;
+    macglass::TrayHost trayHost;
+    trayHost.start();
     macglass::DockBlurOverlay dockBlur;
     macglass::WindowManager windowManager;
-    macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager);
-    macglass::IslandController islandController(config.smtcScriptPath(), &windowManager);
+    macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager, &trayHost);
+    macglass::IslandController islandController(config.smtcScriptPath(), &windowManager, &trayHost);
+    macglass::NotificationListener notificationListener;
+    QObject::connect(&notificationListener, &macglass::NotificationListener::notificationArrived,
+                     &islandController, &macglass::IslandController::pushSystemNotification);
+    notificationListener.start();
     macglass::MenuBarController menuBarController(&windowManager);
 
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager, [&taskbarManager, &dockBlur]() {
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager, [&taskbarManager, &trayHost, &dockBlur]() {
         dockBlur.hide();
+        trayHost.stop();
         taskbarManager.restore();
     });
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("appicon"), new macglass::AppIconProvider());
     engine.addImageProvider(QStringLiteral("winthumb"), new macglass::WindowThumbnailProvider());
+    engine.addImageProvider(QStringLiteral("trayicon"), new macglass::TrayIconProvider(&trayHost));
     engine.rootContext()->setContextProperty(QStringLiteral("appConfig"), &config);
     engine.rootContext()->setContextProperty(QStringLiteral("settingsStore"), &settingsStore);
     engine.rootContext()->setContextProperty(QStringLiteral("singleInstance"), &singleInstance);
@@ -62,6 +72,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("win32Window"), &win32Window);
     engine.rootContext()->setContextProperty(QStringLiteral("dockBlur"), &dockBlur);
     engine.rootContext()->setContextProperty(QStringLiteral("taskbarManager"), &taskbarManager);
+    engine.rootContext()->setContextProperty(QStringLiteral("trayHost"), &trayHost);
     engine.rootContext()->setContextProperty(QStringLiteral("dockController"), &dockController);
     engine.rootContext()->setContextProperty(QStringLiteral("islandController"), &islandController);
     engine.rootContext()->setContextProperty(QStringLiteral("menuBarController"), &menuBarController);

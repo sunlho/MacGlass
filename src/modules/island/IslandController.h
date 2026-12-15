@@ -8,6 +8,8 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include "platform/NotificationListener.h"
+#include "platform/TrayHost.h"
 #include "platform/WindowManager.h"
 
 namespace macglass {
@@ -37,17 +39,26 @@ class IslandController : public QObject {
     Q_PROPERTY(int hudValue READ hudValue NOTIFY hudChanged)
     Q_PROPERTY(bool hudMuted READ hudMuted NOTIFY hudChanged)
 
-    // ---- 临时提示弹条（含本地 HTTP 43821 通知） ----
+    // ---- 临时提示弹条（含本地 HTTP 43821 通知 + Windows 系统通知） ----
     Q_PROPERTY(bool alertVisible READ alertVisible NOTIFY alertChanged)
     Q_PROPERTY(QString alertTitle READ alertTitle NOTIFY alertChanged)
     Q_PROPERTY(QString alertBody READ alertBody NOTIFY alertChanged)
     Q_PROPERTY(QString alertAccent READ alertAccent NOTIFY alertChanged)
+    Q_PROPERTY(QString alertIconUrl READ alertIconUrl NOTIFY alertChanged)
+    Q_PROPERTY(QString alertAppName READ alertAppName NOTIFY alertChanged)
+
+    // ---- 常驻未读消息胶囊（alert 结束后缩回紧凑态继续提醒，切回应用或点击自动清除） ----
+    Q_PROPERTY(bool hasUnreadMsg READ hasUnreadMsg NOTIFY unreadChanged)
+    Q_PROPERTY(QVariantList unreadApps READ unreadApps NOTIFY unreadChanged)
+    Q_PROPERTY(QString latestUnreadLabel READ latestUnreadLabel NOTIFY unreadChanged)
+    Q_PROPERTY(int unreadAppCount READ unreadAppCount NOTIFY unreadChanged)
 
     // ---- 文件暂存架 ----
     Q_PROPERTY(QVariantList shelfItems READ shelfItems NOTIFY shelfChanged)
 
 public:
-    IslandController(QString smtcScriptPath, WindowManager* windowManager, QObject* parent = nullptr);
+    IslandController(QString smtcScriptPath, WindowManager* windowManager,
+                     TrayHost* trayHost = nullptr, QObject* parent = nullptr);
     ~IslandController() override;
 
     bool hasMedia() const { return m_hasMedia; }
@@ -73,6 +84,13 @@ public:
     QString alertTitle() const { return m_alertTitle; }
     QString alertBody() const { return m_alertBody; }
     QString alertAccent() const { return m_alertAccent; }
+    QString alertIconUrl() const { return m_alertIconUrl; }
+    QString alertAppName() const { return m_alertAppName; }
+
+    bool hasUnreadMsg() const { return !m_unreadApps.isEmpty(); }
+    QVariantList unreadApps() const { return m_unreadApps; }
+    QString latestUnreadLabel() const;
+    int unreadAppCount() const { return m_unreadApps.size(); }
 
     QVariantList shelfItems() const { return m_shelfItems; }
 
@@ -86,10 +104,16 @@ public:
     Q_INVOKABLE void resetPomo();
     Q_INVOKABLE void setPomoPreset(int minutes, const QString& mode);
 
-    // 临时提示
+    // 临时提示 & 系统通知
     Q_INVOKABLE void pushAlert(const QString& title, const QString& body,
                                const QString& accent = QStringLiteral("#0A84FF"));
     Q_INVOKABLE void dismissAlert();
+    Q_INVOKABLE void activateCurrentAlert();
+    Q_INVOKABLE void openLatestUnread();
+    Q_INVOKABLE void clearUnread();
+
+public slots:
+    void pushSystemNotification(const macglass::SystemNotification& notif);
 
     // 文件暂存架
     Q_INVOKABLE void addShelfPath(const QString& rawPath);
@@ -103,6 +127,7 @@ signals:
     void pomoChanged();
     void hudChanged();
     void alertChanged();
+    void unreadChanged();
     void shelfChanged();
 
 private slots:
@@ -110,6 +135,7 @@ private slots:
     void onSmtcStdout();
     void onPomoTick();
     void pollSystemVolume();
+    void pollForegroundUnread();
     void onNotifyHttpConnection();
 
 private:
@@ -117,15 +143,23 @@ private:
         QString title;
         QString body;
         QString accent;
+        QString iconUrl;
+        QString appName;
+        QString processName;
+        QString exePath;
+        quint64 hwnd = 0;
     };
 
     void startSmtcLoop();
     void startNotifyServer();
     void showNextAlert();
+    void activateAppByInfo(quint64 hwnd, const QString& proc, const QString& exe, const QString& appName = {});
+    void removeUnreadByProcess(const QString& proc);
     bool readMasterVolume(int& outPercent, bool& outMuted) const;
 
     QString m_smtcScriptPath;
     WindowManager* m_windowManager = nullptr;
+    TrayHost* m_trayHost = nullptr;
 
     // SMTC
     QProcess m_smtcProc;
@@ -165,6 +199,15 @@ private:
     QString m_alertTitle;
     QString m_alertBody;
     QString m_alertAccent = QStringLiteral("#0A84FF");
+    QString m_alertIconUrl;
+    QString m_alertAppName;
+    QString m_alertProcessName;
+    QString m_alertExePath;
+    quint64 m_alertHwnd = 0;
+
+    // 常驻未读消息胶囊
+    QVariantList m_unreadApps;
+    QTimer m_unreadFgTimer;
 
     // 文件暂存架
     QVariantList m_shelfItems;

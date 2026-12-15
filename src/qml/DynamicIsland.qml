@@ -17,15 +17,17 @@ Item {
         if (expanded) return "expanded"
         if (islandController.alertVisible) return "alert"
         if (islandController.hudVisible) return "hud"
-        if (islandController.mediaPlaying || islandController.pomoActive) return "compact"
+        if (islandController.hasUnreadMsg || islandController.mediaPlaying || islandController.pomoActive) return "compact"
         return "idle"
     }
+
+    readonly property bool alertMulti: islandController.alertVisible && islandController.alertBody.length > 22
 
     // 1:1 复刻原版 island.js islTarget(mode) 尺寸（宽、高、底部圆角）
     readonly property real targetW: {
         if (mode === "drag") return 400
         if (mode === "expanded") return 460
-        if (mode === "alert") return 380
+        if (mode === "alert") return alertMulti ? 400 : 380
         if (mode === "hud") return 320
         if (mode === "compact") return hovered ? 281 : 268
         return hovered ? 210 : 200
@@ -33,7 +35,7 @@ Item {
     readonly property real targetH: {
         if (mode === "drag") return 108
         if (mode === "expanded") return 214
-        if (mode === "alert") return 64
+        if (mode === "alert") return alertMulti ? 84 : 64
         if (mode === "hud") return 32
         if (mode === "compact") return hovered ? 26 : 24
         return hovered ? 26 : 24
@@ -41,7 +43,7 @@ Item {
     readonly property real targetR: {
         if (mode === "expanded") return 36
         if (mode === "drag") return 30
-        if (mode === "alert") return 24
+        if (mode === "alert") return alertMulti ? 26 : 24
         if (mode === "hud") return 16
         if (mode === "compact") return hovered ? 13 : 11
         return hovered ? 12 : 10
@@ -180,14 +182,16 @@ Item {
             cursorShape: Qt.PointingHandCursor
             onClicked: {
                 if (islandRoot.mode === "alert") {
-                    islandController.dismissAlert()
+                    islandController.activateCurrentAlert()
+                } else if (islandRoot.mode === "compact" && islandController.hasUnreadMsg) {
+                    islandController.openLatestUnread()
                 } else {
                     islandRoot.openWithSmartTab()
                 }
             }
         }
 
-        // ---- 1. 紧凑态视图（音乐封面+声波 / 番茄钟倒计时） ----
+        // ---- 1. 紧凑态视图（未读消息常驻提醒 / 音乐封面+声波 / 番茄钟倒计时） ----
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 10
@@ -198,8 +202,48 @@ Item {
 
             Behavior on opacity { NumberAnimation { duration: 160 } }
 
-            // 左侧：专辑封面或计时圆点
+            // 1A. 左侧：未读消息应用小图标叠放（1:1 原版 .ic-msgstack，最多 3 个 16×16 图标）
+            Row {
+                visible: islandController.hasUnreadMsg
+                spacing: -4
+                Layout.alignment: Qt.AlignVCenter
+                Repeater {
+                    model: islandController.unreadApps
+                    delegate: Rectangle {
+                        width: 16
+                        height: 16
+                        radius: 4
+                        color: "#000000"
+                        border.width: 1
+                        border.color: "#000000"
+                        clip: true
+                        z: 3 - index
+
+                        Image {
+                            visible: modelData.iconUrl && modelData.iconUrl.length > 0
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            source: modelData.iconUrl || ""
+                            sourceSize.width: 48
+                            sourceSize.height: 48
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            smooth: true
+                            mipmap: true
+                        }
+                        Rectangle {
+                            visible: !modelData.iconUrl || modelData.iconUrl.length === 0
+                            anchors.centerIn: parent
+                            width: 10; height: 10; radius: 5
+                            color: modelData.accent || "#07C160"
+                        }
+                    }
+                }
+            }
+
+            // 1B. 左侧：专辑封面或计时圆点（无未读消息时显示）
             Rectangle {
+                visible: !islandController.hasUnreadMsg
                 width: 16
                 height: 16
                 radius: islandController.mediaPlaying ? 4 : 8
@@ -215,7 +259,14 @@ Item {
                 }
             }
 
+            // 中间：仅在无未读消息时显示歌名/状态；有未读消息时左右分居（1:1 原版 .isl-compact justify-content: space-between）
+            Item {
+                visible: islandController.hasUnreadMsg
+                Layout.fillWidth: true
+            }
+
             Text {
+                visible: !islandController.hasUnreadMsg
                 Layout.fillWidth: true
                 text: islandController.mediaPlaying
                       ? islandController.mediaTitle
@@ -226,9 +277,41 @@ Item {
                 maximumLineCount: 1
             }
 
-            // 右侧：音乐声波动画或倒计时数字
+            // 2A. 右侧：未读消息应用名 + 红色未读圆点/数字徽章（1:1 原版 .ic-msgtxt）
             Row {
-                visible: islandController.mediaPlaying && !islandController.pomoRunning
+                visible: islandController.hasUnreadMsg
+                spacing: 5
+                Layout.alignment: Qt.AlignVCenter
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: islandController.latestUnreadLabel
+                    color: "#FFFFFF"
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                }
+
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: islandController.unreadAppCount > 1 ? Math.max(14, unreadBadgeTxt.implicitWidth + 6) : 8
+                    height: islandController.unreadAppCount > 1 ? 14 : 8
+                    radius: height / 2
+                    color: "#FF453A"
+                    Text {
+                        id: unreadBadgeTxt
+                        visible: islandController.unreadAppCount > 1
+                        anchors.centerIn: parent
+                        text: String(islandController.unreadAppCount)
+                        color: "#FFFFFF"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                    }
+                }
+            }
+
+            // 2B. 右侧：音乐声波动画或倒计时数字（无未读消息时显示）
+            Row {
+                visible: !islandController.hasUnreadMsg && islandController.mediaPlaying && !islandController.pomoRunning
                 spacing: 2
                 Layout.alignment: Qt.AlignVCenter
                 Repeater {
@@ -241,7 +324,7 @@ Item {
                         color: "#30D158"
                         anchors.verticalCenter: parent.verticalCenter
                         SequentialAnimation on height {
-                            running: islandRoot.mode === "compact" && islandController.mediaPlaying
+                            running: islandRoot.mode === "compact" && !islandController.hasUnreadMsg && islandController.mediaPlaying
                             loops: Animation.Infinite
                             NumberAnimation { to: 12 - (index % 2) * 3; duration: 240 + index * 70; easing.type: Easing.InOutSine }
                             NumberAnimation { to: 4 + (index % 2) * 2; duration: 240 + index * 60; easing.type: Easing.InOutSine }
@@ -251,7 +334,7 @@ Item {
             }
 
             Text {
-                visible: islandController.pomoActive
+                visible: !islandController.hasUnreadMsg && islandController.pomoActive
                 text: islandController.pomoText
                 color: "#FF9F0A"
                 font.pixelSize: 12
@@ -304,24 +387,51 @@ Item {
             }
         }
 
-        // ---- 3. 临时提示 / AI HTTP 通知视图 ----
+        // ---- 3. 临时提示 / Windows 系统通知 / AI HTTP 通知视图（1:1 原版 .isl-alert） ----
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
+            anchors.leftMargin: 13
+            anchors.rightMargin: 18
             visible: islandRoot.mode === "alert"
-            spacing: 12
+            spacing: 11
 
+            // 1:1 原版 .ia-icon.thumb.contain：40×40 圆角 11、#1C1C1E 深色底 + 0.5px 细边 + 4px 内留白
             Rectangle {
-                width: 10
-                height: 10
-                radius: 5
-                color: islandController.alertAccent
+                readonly property bool isAppIcon: islandController.alertIconUrl.indexOf("image://appicon/") === 0
+                width: 40
+                height: 40
+                radius: 11
+                color: islandController.alertIconUrl.length > 0 ? "#1C1C1E" : islandController.alertAccent
+                border.width: islandController.alertIconUrl.length > 0 ? 1 : 0
+                border.color: Qt.rgba(1, 1, 1, 0.16)
+                clip: true
+
+                Image {
+                    visible: islandController.alertIconUrl.length > 0
+                    anchors.fill: parent
+                    anchors.margins: parent.isAppIcon ? 4 : 0
+                    source: islandController.alertIconUrl
+                    sourceSize.width: 96
+                    sourceSize.height: 96
+                    fillMode: parent.isAppIcon ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                    asynchronous: true
+                    smooth: true
+                    mipmap: true
+                }
+
+                Rectangle {
+                    visible: islandController.alertIconUrl.length === 0
+                    anchors.centerIn: parent
+                    width: 14
+                    height: 14
+                    radius: 7
+                    color: Qt.rgba(1, 1, 1, 0.92)
+                }
             }
 
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 2
+                spacing: 1
                 Text {
                     Layout.fillWidth: true
                     text: islandController.alertTitle
@@ -334,11 +444,25 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     text: islandController.alertBody
-                    color: Qt.rgba(1, 1, 1, 0.72)
-                    font.pixelSize: 11
+                    color: Qt.rgba(1, 1, 1, 0.56)
+                    font.pixelSize: 12
+                    lineHeight: 1.38
+                    wrapMode: islandRoot.alertMulti ? Text.WrapAtWordBoundaryOrAnywhere : Text.NoWrap
                     elide: Text.ElideRight
-                    maximumLineCount: 1
+                    maximumLineCount: islandRoot.alertMulti ? 2 : 1
                 }
+            }
+
+            // 1:1 原版 .ia-acc（右侧来源名标签，max-width 92px，rgba(255,255,255,0.42)）
+            Text {
+                visible: islandController.alertAppName.length > 0
+                Layout.maximumWidth: 92
+                text: islandController.alertAppName
+                color: Qt.rgba(1, 1, 1, 0.42)
+                font.pixelSize: 11
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                Layout.alignment: Qt.AlignVCenter
             }
         }
 
