@@ -8,7 +8,8 @@ Item {
     id: islandRoot
 
     property bool expanded: false
-    property string activeTab: settingsStore.islandLastTab || "music" // music | timer | weather | shelf
+    property string activeTab: settingsStore.islandLastTab || "music" // music | timer | calendar | weather | shelf
+    readonly property bool isHubWideTab: activeTab === "weather" || activeTab === "calendar"
     property bool dragHovering: false
     property bool hovered: islandHover.hovered
 
@@ -28,7 +29,7 @@ Item {
     readonly property real targetW: {
         if (mode === "drag") return 400
         if (mode === "expanded") {
-            if (activeTab === "weather") {
+            if (isHubWideTab) {
                 return Math.min(780, (parent ? parent.width : 1280) - 24)
             }
             return 460
@@ -40,14 +41,14 @@ Item {
     }
     readonly property real targetH: {
         if (mode === "drag") return 108
-        if (mode === "expanded") return activeTab === "weather" ? 470 : 214
+        if (mode === "expanded") return isHubWideTab ? 470 : 214
         if (mode === "alert") return alertMulti ? 84 : 64
         if (mode === "hud") return 32
         if (mode === "compact") return hovered ? 26 : 24
         return hovered ? 26 : 24
     }
     readonly property real targetR: {
-        if (mode === "expanded") return activeTab === "weather" ? 40 : 36
+        if (mode === "expanded") return isHubWideTab ? 40 : 36
         if (mode === "drag") return 30
         if (mode === "alert") return alertMulti ? 26 : 24
         if (mode === "hud") return 16
@@ -68,7 +69,7 @@ Item {
 
     function openWithSmartTab() {
         var saved = settingsStore.islandLastTab
-        if (saved === "music" || saved === "timer" || saved === "weather" || saved === "shelf") {
+        if (saved === "music" || saved === "timer" || saved === "calendar" || saved === "weather" || saved === "shelf") {
             activeTab = saved
         } else if (islandController.pomoActive && !islandController.mediaPlaying) {
             activeTab = "timer"
@@ -82,6 +83,8 @@ Item {
         expanded = true
         if (activeTab === "weather") {
             weatherPanel.ensureLoaded()
+        } else if (activeTab === "calendar") {
+            calendarPanel.ensureLoaded()
         }
         if (Window.window) {
             Window.window.requestActivate()
@@ -91,6 +94,7 @@ Item {
     function collapse() {
         expanded = false
         weatherService.clearSearchResults()
+        calendarPanel.resetTransient()
     }
 
     // ---- 1:1 原版贴顶刘海左右 9x9 内凹外翻圆角耳朵 (#island-anchor::before / ::after) ----
@@ -571,6 +575,7 @@ Item {
                             model: [
                                 { id: "music", label: "正在播放", badge: 0 },
                                 { id: "timer", label: "专注计时", badge: 0 },
+                                { id: "calendar", label: "日程", badge: 0 },
                                 { id: "weather", label: "天气", badge: 0 },
                                 { id: "shelf", label: "文件架", badge: islandController.shelfItems.length }
                             ]
@@ -626,6 +631,8 @@ Item {
                                         settingsStore.islandLastTab = modelData.id
                                         if (modelData.id === "weather") {
                                             weatherPanel.ensureLoaded()
+                                        } else if (modelData.id === "calendar") {
+                                            calendarPanel.ensureLoaded()
                                         }
                                     }
                                 }
@@ -658,6 +665,72 @@ Item {
                 }
             }
 
+            // 展开态期间如果有日程/系统通知到达，顶部直接浮出提醒胶囊，不被展开态吞掉
+            Rectangle {
+                visible: islandController.alertVisible
+                Layout.fillWidth: true
+                Layout.preferredHeight: 38
+                radius: 12
+                color: Qt.rgba(1, 1, 1, 0.11)
+                border.width: 1
+                border.color: islandController.alertAccent || "#0A84FF"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 8
+
+                    Rectangle {
+                        Layout.preferredWidth: 8
+                        Layout.preferredHeight: 8
+                        radius: 4
+                        color: islandController.alertAccent || "#0A84FF"
+                    }
+                    Text {
+                        text: islandController.alertTitle
+                        color: "#FFFFFF"
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: islandController.alertBody
+                        color: Qt.rgba(1, 1, 1, 0.72)
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+                    Rectangle {
+                        Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
+                        radius: 10
+                        color: dismissBannerM.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : "transparent"
+                        Text {
+                            anchors.centerIn: parent
+                            text: "×"
+                            color: Qt.rgba(1, 1, 1, 0.75)
+                            font.pixelSize: 13
+                        }
+                        MouseArea {
+                            id: dismissBannerM
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: islandController.dismissAlert()
+                        }
+                    }
+                }
+            }
+
+            // 日程页签：1:1 原版双栏布局（左 372px 月历农历 + 右当日日程与新建编辑表单）
+            CalendarPanel {
+                id: calendarPanel
+                visible: islandRoot.activeTab === "calendar"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
+
             // 天气页签：1:1 原版双栏布局（左实况渐变卡 + 右 24 小时与 7 日预报）
             WeatherPanel {
                 id: weatherPanel
@@ -668,7 +741,7 @@ Item {
 
             // 统一深色卡片内容区 (.hub-card)：切换任意页签外框高度与四周边距完全一致
             Rectangle {
-                visible: islandRoot.activeTab !== "weather"
+                visible: !islandRoot.isHubWideTab
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 18

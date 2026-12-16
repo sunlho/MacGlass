@@ -107,7 +107,8 @@ void SettingsStore::load()
             if (s.contains("islandLastTab") && s["islandLastTab"].is_string()) {
                 const QString tab = QString::fromStdString(s["islandLastTab"].get<std::string>());
                 if (tab == QLatin1String("music") || tab == QLatin1String("timer")
-                    || tab == QLatin1String("weather") || tab == QLatin1String("shelf")) {
+                    || tab == QLatin1String("calendar") || tab == QLatin1String("weather")
+                    || tab == QLatin1String("shelf")) {
                     m_islandLastTab = tab;
                 }
             }
@@ -330,7 +331,8 @@ void SettingsStore::setAutoStart(bool enabled)
 void SettingsStore::setIslandLastTab(const QString& tab)
 {
     if (tab != QLatin1String("music") && tab != QLatin1String("timer")
-        && tab != QLatin1String("weather") && tab != QLatin1String("shelf")) {
+        && tab != QLatin1String("calendar") && tab != QLatin1String("weather")
+        && tab != QLatin1String("shelf")) {
         return;
     }
     if (m_islandLastTab == tab) {

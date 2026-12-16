@@ -103,7 +103,8 @@
   - [x] 顶部常驻物理弹簧形变胶囊（空闲/悬停/紧凑/展开/提示/HUD/拖拽）
   - [x] 正在播放（SMTC 实时歌名/歌手/封面 + 动态声波 + 播放控制）、专注番茄钟计时（25m/5m）、原生 COM 音量 HUD、文件暂存架拖入、AI 通知本地 HTTP 接口（`POST http://127.0.0.1:43821/notify/<source>`）
   - [x] 天气中枢（`WeatherService` + `WeatherPanel.qml`）：1:1 复刻原版 Open-Meteo 实况渐变卡（体感/湿度/日出/日落/风速/紫外线）、24 小时逐时预报、7 日温度区间渐变条、中文城市搜索与 IP 自动定位，无缝读写 `%APPDATA%\mac-glass-shell\hub.json`
-  - [ ] 第 2 批其余中枢扩展 Tab（日程、待办、系统曲线、剪贴板历史、随笔记等按需迁移）
+  - [x] 日程中枢（`LunarCalendar` + `CalendarService` + `CalendarPanel.qml`）：1:1 复刻原版 7×6 月历与完整农历/传统节日/24 节气、滚轮翻月、日程增删改查、重复日程（仅删当天/全部）、8 色标签与灵动岛到点提醒，无缝读写 `%APPDATA%\mac-glass-shell\hub.json`
+  - [ ] 第 2 批其余中枢扩展 Tab（待办、系统曲线、剪贴板历史、随笔记、日历 `.ics` 导入与在线订阅等按需迁移）
 
 ---
 

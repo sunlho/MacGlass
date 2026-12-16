@@ -40,8 +40,12 @@ qt_add_executable(MacGlass WIN32
     bridge/Win32BridgeClient.cpp
     modules/dock/DockController.h
     modules/dock/DockController.cpp
+    modules/island/CalendarService.h
+    modules/island/CalendarService.cpp
     modules/island/IslandController.h
     modules/island/IslandController.cpp
+    modules/island/LunarCalendar.h
+    modules/island/LunarCalendar.cpp
     modules/island/WeatherService.h
     modules/island/WeatherService.cpp
     modules/launchpad/LaunchpadController.h
@@ -72,7 +76,15 @@ qt_add_qml_module(MacGlass
         qml/components/GlassMenu.qml
         qml/components/GlassMenuItem.qml
         qml/components/GlassMenuSeparator.qml
+        qml/components/CalendarPanel.qml
         qml/components/WeatherPanel.qml
+)
+
+qt_add_resources(MacGlass "app_fonts"
+    PREFIX "/fonts"
+    BASE "assets/fonts"
+    FILES
+        assets/fonts/Inter.ttf
 )
 
 target_include_directories(MacGlass PRIVATE

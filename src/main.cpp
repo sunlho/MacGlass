@@ -1,10 +1,21 @@
 #include <QDebug>
 #include <QDir>
+#include <QFont>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QUrl>
+
+#ifdef _WIN32
+#include <cstdlib>
+#include <ctime>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #include "core/AppConfig.h"
 #include "core/LaunchOptions.h"
@@ -13,6 +24,7 @@
 #include "core/SettingsStore.h"
 #include "core/SingleInstanceGuard.h"
 #include "modules/dock/DockController.h"
+#include "modules/island/CalendarService.h"
 #include "modules/island/IslandController.h"
 #include "modules/island/WeatherService.h"
 #include "modules/launchpad/LaunchpadController.h"
@@ -31,10 +43,31 @@
 
 int main(int argc, char* argv[])
 {
+#ifdef _WIN32
+    // MinGW CRT 的 _tzset() 无法解析 IANA 格式（如 TZ=Asia/Shanghai），会错误回退到 UTC+0（少 8 小时）。
+    // 在进程最早期清除 TZ 并刷新 _tzset()，让 Qt (QDateTime/QTime)、CalendarService、WeatherService 与 spdlog 全部使用 Windows 系统真实本地时区。
+    if (qEnvironmentVariableIsSet("TZ")) {
+        SetEnvironmentVariableW(L"TZ", nullptr);
+        _putenv_s("TZ", "");
+        _tzset();
+    }
+#endif
+
     QGuiApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("MacGlass"));
     app.setApplicationName(QStringLiteral("MacGlass"));
     app.setApplicationVersion(QStringLiteral("1.5.0"));
+
+    // 注册内置开源 Inter 字体作为全局默认西文/数字字体，中文自动回退至 Microsoft YaHei UI
+    const int interFontId = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Inter.ttf"));
+    if (interFontId >= 0) {
+        const QStringList families = QFontDatabase::applicationFontFamilies(interFontId);
+        if (!families.isEmpty()) {
+            QFont appFont;
+            appFont.setFamilies({families.first(), QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI")});
+            app.setFont(appFont);
+        }
+    }
 
     const macglass::LaunchOptions options = macglass::LaunchOptions::parse(app);
     macglass::AppConfig config;
@@ -72,6 +105,9 @@ int main(int argc, char* argv[])
     // TrayHost 推迟到 QML 全部加载完毕、即将进入 app.exec() 时再启动，避免加载期阻塞导致 WM_COPYDATA 超时丢图标
     macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager, &trayHost, &foregroundMonitor);
     macglass::IslandController islandController(config.smtcScriptPath(), &windowManager, &trayHost);
+    macglass::CalendarService calendarService(config.userDataDir(), &foregroundMonitor);
+    QObject::connect(&calendarService, &macglass::CalendarService::reminderTriggered,
+                     &islandController, &macglass::IslandController::pushAlert);
     macglass::WeatherService weatherService(config.userDataDir());
     macglass::NotificationListener notificationListener;
     QObject::connect(&notificationListener, &macglass::NotificationListener::notificationArrived,
@@ -114,6 +150,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("foregroundMonitor"), &foregroundMonitor);
     engine.rootContext()->setContextProperty(QStringLiteral("dockController"), &dockController);
     engine.rootContext()->setContextProperty(QStringLiteral("islandController"), &islandController);
+    engine.rootContext()->setContextProperty(QStringLiteral("calendarService"), &calendarService);
     engine.rootContext()->setContextProperty(QStringLiteral("weatherService"), &weatherService);
     engine.rootContext()->setContextProperty(QStringLiteral("menuBarController"), &menuBarController);
     engine.rootContext()->setContextProperty(QStringLiteral("launchpadController"), &launchpadController);

@@ -54,3 +54,4 @@ cmake --preset qt-mingw-release
   - `trayHost.start()` 放在 QML 全部加载完毕、进入 `app.exec()` 之前调用，首次 `TaskbarCreated` 广播延后到事件循环就绪后发出，避免同步 `WM_COPYDATA` 超时。
   - 转发 `WM_COPYDATA` 给真 Explorer 后须立即检测并抢回假 `Shell_TrayWnd` 的 `HWND_TOPMOST` Z-Order，防止先发 `NIM_DELETE` 再发 `NIM_ADD` 的应用被真任务栏截胡。
 - **用户数据目录**：运行时配置与 SQLite 位于 `%APPDATA%\mac-glass-shell\workspace\`（`state.json`、`launchpad.db`）。
+- **Windows MinGW 时区陷阱（`TZ=Asia/Shanghai` 少 8 小时）**：MinGW CRT 的 `_tzset()` 无法解析 IANA 格式的 `TZ` 环境变量（如 `TZ=Asia/Shanghai`），会导致 `QDateTime` / `QTime` / `localtime` / `spdlog` 全部回退到 UTC+0（比北京时间慢 8 小时）。`src/main.cpp` 已在 `main()` 最早期调用 `SetEnvironmentVariableW(L"TZ", nullptr)` + `_putenv_s("TZ", "")` + `_tzset()` 统一兜底，勿移除该逻辑；若启动子进程或测试工具同样遇到时间少 8 小时，优先排查 `TZ` 环境变量。
