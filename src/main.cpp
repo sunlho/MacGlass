@@ -1,3 +1,4 @@
+#include <QDir>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -5,10 +6,13 @@
 
 #include "core/AppConfig.h"
 #include "core/LaunchOptions.h"
+#include "core/PerfMonitor.h"
 #include "core/SettingsStore.h"
 #include "core/SingleInstanceGuard.h"
 #include "modules/dock/DockController.h"
 #include "modules/island/IslandController.h"
+#include "modules/launchpad/LaunchpadController.h"
+#include "modules/launchpad/LaunchpadStore.h"
 #include "modules/menubar/MenuBarController.h"
 #include "platform/AppIconProvider.h"
 #include "platform/DockBlurOverlay.h"
@@ -41,6 +45,8 @@ int main(int argc, char* argv[])
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     macglass::AppConfig config;
+    macglass::PerfMonitor perfMonitor(config.userDataDir());
+    perfMonitor.startWatchdog();
     macglass::SettingsStore settingsStore(config.userDataDir());
     macglass::Win32Window win32Window;
     macglass::TaskbarManager taskbarManager;
@@ -61,9 +67,13 @@ int main(int argc, char* argv[])
                      &islandController, &macglass::IslandController::pushSystemNotification);
     notificationListener.start();
     macglass::MenuBarController menuBarController(&windowManager, &foregroundMonitor);
+    macglass::LaunchpadStore launchpadStore(QDir(config.userDataDir()).filePath(QStringLiteral("workspace/launchpad.db")));
+    launchpadStore.open();
+    macglass::LaunchpadController launchpadController(&launchpadStore, &settingsStore, &windowManager);
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager,
-                     [&taskbarManager, &trayHost, &dockBlur, &foregroundMonitor]() {
+                     [&taskbarManager, &trayHost, &dockBlur, &foregroundMonitor, &perfMonitor]() {
+        perfMonitor.stopWatchdog();
         foregroundMonitor.stop();
         dockBlur.hide();
         trayHost.stop();
@@ -71,11 +81,15 @@ int main(int argc, char* argv[])
     });
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("appicon"), new macglass::AppIconProvider());
+    engine.addImageProvider(
+        QStringLiteral("appicon"),
+        new macglass::AppIconProvider(QDir(config.userDataDir()).filePath(QStringLiteral("cache/icons"))));
     engine.addImageProvider(QStringLiteral("winthumb"), new macglass::WindowThumbnailProvider());
     engine.addImageProvider(QStringLiteral("trayicon"), new macglass::TrayIconProvider(&trayHost));
+    engine.addImageProvider(QStringLiteral("lpicon"), new macglass::LaunchpadIconProvider(&launchpadStore));
     engine.addImageProvider(QStringLiteral("wallpaper"), new macglass::WallpaperImageProvider(&wallpaperBlur));
     engine.rootContext()->setContextProperty(QStringLiteral("appConfig"), &config);
+    engine.rootContext()->setContextProperty(QStringLiteral("perfMonitor"), &perfMonitor);
     engine.rootContext()->setContextProperty(QStringLiteral("settingsStore"), &settingsStore);
     engine.rootContext()->setContextProperty(QStringLiteral("singleInstance"), &singleInstance);
     engine.rootContext()->setContextProperty(QStringLiteral("launchEnableBlur"), !options.disableBlur);
@@ -89,6 +103,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("dockController"), &dockController);
     engine.rootContext()->setContextProperty(QStringLiteral("islandController"), &islandController);
     engine.rootContext()->setContextProperty(QStringLiteral("menuBarController"), &menuBarController);
+    engine.rootContext()->setContextProperty(QStringLiteral("launchpadController"), &launchpadController);
 
     QObject::connect(
         &engine,
@@ -104,9 +119,13 @@ int main(int argc, char* argv[])
     } else if (options.moduleName == QLatin1String("settings")) {
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("SettingsWindow"));
         settingsStore.openSettings();
+    } else if (options.moduleName == QLatin1String("launchpad")) {
+        engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("LaunchpadWindow"));
+        launchpadController.open();
     } else {
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("DockWindow"));
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("MenuBarWindow"));
+        engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("LaunchpadWindow"));
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("SettingsWindow"));
     }
 

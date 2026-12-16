@@ -1,7 +1,10 @@
 #include "platform/WindowThumbnailProvider.h"
+#include "core/PerfMonitor.h"
 
 #include <QSet>
+#include <QThreadPool>
 #include <algorithm>
+#include <atomic>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -23,6 +26,7 @@ WindowThumbnailProvider::WindowThumbnailProvider()
 
 QImage WindowThumbnailProvider::captureWindowBitmap(quint64 hwndVal, int maxEdge)
 {
+    MG_PERF_SCOPE_EX("thumb.capture", 120.0, QString::number(hwndVal));
 #ifdef _WIN32
     HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndVal));
     if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) {
@@ -121,6 +125,23 @@ bool WindowThumbnailProvider::captureAndCache(quint64 hwnd, int maxEdge)
     QMutexLocker lock(&s_mutex);
     s_cache.insert(hwnd, std::move(img));
     return true;
+}
+
+void WindowThumbnailProvider::captureAsync(const QVector<quint64>& hwnds, int maxEdge)
+{
+    if (hwnds.isEmpty()) {
+        return;
+    }
+    static std::atomic_bool s_busy{false};
+    if (s_busy.exchange(true)) {
+        return;
+    }
+    QThreadPool::globalInstance()->start([list = hwnds, maxEdge]() {
+        for (const quint64 hwnd : list) {
+            captureAndCache(hwnd, maxEdge);
+        }
+        s_busy.store(false);
+    });
 }
 
 bool WindowThumbnailProvider::hasCachedThumbnail(quint64 hwnd)

@@ -4,12 +4,18 @@ qt_add_executable(MacGlass WIN32
     core/AppConfig.cpp
     core/LaunchOptions.h
     core/LaunchOptions.cpp
+    core/PerfMonitor.h
+    core/PerfMonitor.cpp
     core/SettingsStore.h
     core/SettingsStore.cpp
     core/SingleInstanceGuard.h
     core/SingleInstanceGuard.cpp
+    platform/AppCatalog.h
+    platform/AppCatalog.cpp
     platform/AppIconProvider.h
     platform/AppIconProvider.cpp
+    platform/PinyinSearch.h
+    platform/PinyinSearch.cpp
     platform/DockBlurOverlay.h
     platform/DockBlurOverlay.cpp
     platform/ForegroundMonitor.h
@@ -34,6 +40,10 @@ qt_add_executable(MacGlass WIN32
     modules/dock/DockController.cpp
     modules/island/IslandController.h
     modules/island/IslandController.cpp
+    modules/launchpad/LaunchpadController.h
+    modules/launchpad/LaunchpadController.cpp
+    modules/launchpad/LaunchpadStore.h
+    modules/launchpad/LaunchpadStore.cpp
     modules/menubar/MenuBarController.h
     modules/menubar/MenuBarController.cpp
 )
@@ -49,6 +59,7 @@ qt_add_qml_module(MacGlass
         qml/Main.qml
         qml/DockWindow.qml
         qml/DynamicIsland.qml
+        qml/LaunchpadWindow.qml
         qml/MenuBarWindow.qml
         qml/SettingsWindow.qml
         qml/components/GlassSurface.qml
@@ -76,6 +87,8 @@ target_link_libraries(MacGlass PRIVATE
     ole32
     oleaut32
     user32
+    version
+    comdlg32
 )
 
 set_target_properties(MacGlass PROPERTIES

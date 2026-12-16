@@ -54,10 +54,10 @@
 - [x] **窗口管理服务** (`src/platform/WindowManager`)：
   - `EnumWindows` 枚举可见窗口、获取标题/进程/路径/图标
   - 激活前台窗口、最小化、最大化、还原、关闭、强制结束进程
-- [ ] **应用目录与高清图标提取** (`src/platform/AppCatalog` + `QQuickImageProvider`)：
-  - 扫描开始菜单 / 注册表 / UWP 应用（替代 `services/app-catalog.js`、`win32-bridge-appsextra.cs`）
-  - 使用 `IShellItemImageFactory` / `SHGetFileInfoW` 直接向 QML 提供 `image://appicon/...`，免去 PNG 落盘缓存
-  - 集成轻量拼音检索（替代 `pinyin-search.js` / `pinyin-lite.js`）
+- [x] **应用目录与高清图标提取** (`src/platform/AppCatalog` + `QQuickImageProvider`)：
+  - [x] 纯 C++/Win32 异步扫描开始菜单 `.lnk`/`.url`、UWP 商店应用（`FOLDERID_AppsFolder`）、桌面快捷方式、Steam 库与注册表已安装应用（替代 `services/app-catalog.js`、`win32-bridge-appsextra.cs`）
+  - [x] `AppIconProvider` 扩展支持 `shell:AppsFolder\` UWP 图标、图片/ICO 文件及 `image://appicon/lp/...` 启动台异步图标渲染，免去 PNG 落盘缓存
+  - [x] 集成纯 C++20 轻量拼音检索 `src/platform/PinyinSearch`（支持全拼/首字母/英文缩写/子序列容错，替代 `pinyin-search.js` / `pinyin-lite.js`）
 
 ### 2.2 独立 UI 模块
 - [ ] **聚焦搜索（Spotlight）**：`Alt+Space` 唤起、拼音搜应用、本地文件检索、实时数学计算、回车启动
@@ -108,7 +108,11 @@
 
 ## Phase 4：窗口总览与桌面生态模块
 
-- [ ] **启动台（Launchpad）**：全屏毛玻璃背景、应用自动分类、搜索与翻页动画
+- [x] **启动台（Launchpad）**（纯 Qt6/C++ 原生 + SQLite 持久缓存，零后台全盘扫描、零 `win32-bridge.exe` 依赖）：
+  - [x] 复用统一 `WallpaperBlurService` 模糊壁纸背景 + 亮度自适应压暗 + 缩放淡入/淡出动画、顶部极简拼音搜索框与 `+` 添加按钮
+  - [x] 支持拖入 `.exe`/`.lnk`/`.url` 批量添加与系统文件选择器多选添加，数据及图标 PNG BLOB 持久化至 SQLite（`workspace/launchpad.db`），冷启动零扫描秒开
+  - [x] 7×5 响应式分页网格（拖动/滚轮/触控板/键盘方向键翻页 + 页码圆点）、长按/右键进入抖动编辑模式（拖动排序、贴边翻页、叠放合并文件夹、拖出自动解散、文件夹改名）
+  - [x] macOS 风格右键菜单（打开、在程序坞中保留/移除、在资源管理器中显示、编辑启动台、从启动台移除、添加应用）并已接入程序坞与菜单栏入口
 - [ ] **调度中心（Mission Control）**：`F3` / 热角触发、基于 DWM 实时缩略图（`DwmRegisterThumbnail`）平铺所有窗口、悬停高亮与点击切换
 - [ ] **台前调度（Stage Manager）**：左侧最近窗口组切换
 - [ ] **桌面小组件（Widgets）**：

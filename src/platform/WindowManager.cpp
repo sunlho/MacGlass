@@ -2,8 +2,10 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QSet>
+#include <QSettings>
 #include <QStandardPaths>
 
 #ifdef _WIN32
@@ -14,6 +16,7 @@
 #include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <uiautomation.h>
 
 namespace {
@@ -528,19 +531,207 @@ bool WindowManager::closeWindow(quint64 hwndVal) const
 #endif
 }
 
+#ifdef _WIN32
+static bool shellExecuteTarget(const QString& target, const QString& arguments = QString())
+{
+    const std::wstring wTarget = target.toStdWString();
+    const std::wstring wArgs = arguments.toStdWString();
+    const wchar_t* params = wArgs.empty() ? nullptr : wArgs.c_str();
+    // 优先传 nullptr 走系统默认动词，兼容 UWP 关联文件（如 .jpg/.jpeg 照片应用）与常规 .exe / 文件夹 / URI
+    HINSTANCE res = ShellExecuteW(nullptr, nullptr, wTarget.c_str(), params, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<intptr_t>(res) <= 32) {
+        res = ShellExecuteW(nullptr, L"open", wTarget.c_str(), params, nullptr, SW_SHOWNORMAL);
+    }
+    return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+static QString resolveShortcutTarget(const QString& lnkPath)
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool needUninit = SUCCEEDED(comHr);
+    QString resolved;
+    IShellLinkW* shellLink = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_IShellLinkW, reinterpret_cast<void**>(&shellLink)))
+        && shellLink) {
+        IPersistFile* persistFile = nullptr;
+        if (SUCCEEDED(shellLink->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&persistFile)))
+            && persistFile) {
+            const std::wstring wLnk = QDir::toNativeSeparators(lnkPath).toStdWString();
+            if (SUCCEEDED(persistFile->Load(wLnk.c_str(), STGM_READ))) {
+                wchar_t buf[MAX_PATH * 2] = {};
+                if (SUCCEEDED(shellLink->GetPath(buf, static_cast<int>(std::size(buf)), nullptr, 0))
+                    && buf[0] != L'\0') {
+                    const QString candidate = QString::fromWCharArray(buf);
+                    if (QFileInfo::exists(candidate)) {
+                        resolved = QDir::toNativeSeparators(candidate);
+                    }
+                }
+            }
+            persistFile->Release();
+        }
+        shellLink->Release();
+    }
+    if (needUninit) {
+        CoUninitialize();
+    }
+    return resolved;
+}
+
+static QString findWindowsTerminalExe()
+{
+    // 1. Store / MSIX 应用执行别名
+    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
+    if (!localAppData.isEmpty()) {
+        const QString wtAlias = QDir(localAppData).filePath(QStringLiteral("Microsoft/WindowsApps/wt.exe"));
+        if (QFileInfo::exists(wtAlias)) {
+            return QDir::toNativeSeparators(wtAlias);
+        }
+    }
+
+    // 2. 注册表 App Paths (HKCU / HKLM)
+    const QStringList regKeys = {
+        QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\wt.exe"),
+        QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\wt.exe"),
+        QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\WindowsTerminal.exe"),
+        QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\WindowsTerminal.exe"),
+    };
+    for (const QString& key : regKeys) {
+        QSettings reg(key, QSettings::NativeFormat);
+        const QString val = reg.value(QStringLiteral("Default")).toString().trimmed();
+        if (!val.isEmpty() && QFileInfo::exists(val)) {
+            return QDir::toNativeSeparators(val);
+        }
+    }
+
+    // 3. 桌面与开始菜单快捷方式（兼容绿色版 / 自定义目录安装的 Windows Terminal）
+    QStringList searchDirs;
+    const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    if (!desktop.isEmpty()) {
+        searchDirs.push_back(desktop);
+    }
+    const QString appData = qEnvironmentVariable("APPDATA");
+    if (!appData.isEmpty()) {
+        searchDirs.push_back(QDir(appData).filePath(QStringLiteral("Microsoft/Windows/Start Menu/Programs")));
+    }
+    const QString programData = qEnvironmentVariable("ProgramData");
+    if (!programData.isEmpty()) {
+        searchDirs.push_back(QDir(programData).filePath(QStringLiteral("Microsoft/Windows/Start Menu/Programs")));
+    }
+
+    QString fallbackWtExe;
+    for (const QString& root : searchDirs) {
+        if (!QFileInfo::exists(root)) {
+            continue;
+        }
+        QDirIterator it(root, QStringList{QStringLiteral("*.lnk")}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString lnk = it.next();
+            const QString baseName = QFileInfo(lnk).completeBaseName().toLower();
+            if (!baseName.contains(QLatin1String("terminal"))
+                && baseName != QLatin1String("wt")
+                && !baseName.contains(QStringLiteral("终端"))) {
+                continue;
+            }
+            const QString target = resolveShortcutTarget(lnk);
+            if (target.isEmpty()) {
+                continue;
+            }
+            const QString exeName = QFileInfo(target).fileName().toLower();
+            if (exeName == QLatin1String("wt.exe")) {
+                return target;
+            }
+            if (exeName == QLatin1String("windowsterminal.exe") && fallbackWtExe.isEmpty()) {
+                const QString siblingWt = QDir(QFileInfo(target).absolutePath()).filePath(QStringLiteral("wt.exe"));
+                fallbackWtExe = QFileInfo::exists(siblingWt)
+                    ? QDir::toNativeSeparators(siblingWt)
+                    : target;
+            }
+        }
+    }
+    return fallbackWtExe;
+}
+static bool isWindowsTerminalTarget(const QString& trimmed)
+{
+    return trimmed.compare(QLatin1String("wt"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("wt.exe"), Qt::CaseInsensitive) == 0;
+}
+
+static QString& cachedWindowsTerminalSlot()
+{
+    static bool s_initialized = false;
+    static QString s_cached;
+    if (!s_initialized) {
+        s_initialized = true;
+        QSettings settings(QStringLiteral("MacGlass"), QStringLiteral("MacGlass"));
+        s_cached = settings.value(QStringLiteral("cachedWindowsTerminalPath")).toString().trimmed();
+    }
+    return s_cached;
+}
+
+static void saveCachedWindowsTerminalExe(const QString& path)
+{
+    QSettings settings(QStringLiteral("MacGlass"), QStringLiteral("MacGlass"));
+    if (path.isEmpty()) {
+        settings.remove(QStringLiteral("cachedWindowsTerminalPath"));
+    } else {
+        settings.setValue(QStringLiteral("cachedWindowsTerminalPath"), path);
+    }
+}
+
+static bool launchWindowsTerminal(const QString& target, const QString& arguments, bool allowShellFallback)
+{
+    // 1. 优先复用上次启动成功记录的路径（跳过扫描）；若路径失效则清空缓存重新检测
+    QString& cached = cachedWindowsTerminalSlot();
+    if (!cached.isEmpty()) {
+        if (QFileInfo::exists(cached) && shellExecuteTarget(cached, arguments)) {
+            return true;
+        }
+        cached.clear();
+        saveCachedWindowsTerminalExe(QString());
+    }
+
+    // 2. 尝试系统默认 PATH / App Paths 直接启动 wt
+    if (shellExecuteTarget(target, arguments)) {
+        return true;
+    }
+
+    // 3. 扫描 WindowsApps / 注册表 App Paths / 桌面与开始菜单快捷方式，成功后写入缓存
+    const QString wtExe = findWindowsTerminalExe();
+    if (!wtExe.isEmpty() && shellExecuteTarget(wtExe, arguments)) {
+        cached = wtExe;
+        saveCachedWindowsTerminalExe(wtExe);
+        return true;
+    }
+
+    // 4. 确实未安装 Windows Terminal 时回退到系统内置终端
+    if (allowShellFallback) {
+        const QStringList fallbacks = {
+            QStringLiteral("pwsh.exe"),
+            QStringLiteral("powershell.exe"),
+            QStringLiteral("cmd.exe"),
+        };
+        for (const QString& fb : fallbacks) {
+            if (shellExecuteTarget(fb, arguments)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+#endif
+
 bool WindowManager::launchTarget(const QString& target) const
 {
 #ifdef _WIN32
-    if (target.isEmpty() || target.startsWith(QLatin1String("__"))) {
+    const QString trimmed = target.trimmed();
+    if (trimmed.isEmpty() || trimmed.startsWith(QLatin1String("__"))) {
         return false;
     }
-    const std::wstring wTarget = target.toStdWString();
-    // 优先传 nullptr 走系统默认动词，兼容 UWP 关联文件（如 .jpg/.jpeg 照片应用）与常规 .exe / 文件夹 / URI
-    HINSTANCE res = ShellExecuteW(nullptr, nullptr, wTarget.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    if (reinterpret_cast<intptr_t>(res) <= 32) {
-        res = ShellExecuteW(nullptr, L"open", wTarget.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (isWindowsTerminalTarget(trimmed)) {
+        return launchWindowsTerminal(trimmed, QString(), true);
     }
-    return reinterpret_cast<intptr_t>(res) > 32;
+    return shellExecuteTarget(trimmed);
 #else
     Q_UNUSED(target);
     return false;
@@ -550,10 +741,14 @@ bool WindowManager::launchTarget(const QString& target) const
 bool WindowManager::launchWithArgs(const QString& target, const QString& arguments) const
 {
 #ifdef _WIN32
-    if (target.isEmpty() || target.startsWith(QLatin1String("__"))) {
+    const QString trimmed = target.trimmed();
+    if (trimmed.isEmpty() || trimmed.startsWith(QLatin1String("__"))) {
         return false;
     }
-    const std::wstring wTarget = target.toStdWString();
+    if (isWindowsTerminalTarget(trimmed)) {
+        return launchWindowsTerminal(trimmed, arguments, false);
+    }
+    const std::wstring wTarget = trimmed.toStdWString();
     const std::wstring wArgs = arguments.toStdWString();
     const wchar_t* params = wArgs.empty() ? nullptr : wArgs.c_str();
     HINSTANCE res = ShellExecuteW(nullptr, L"open", wTarget.c_str(), params, nullptr, SW_SHOWNORMAL);

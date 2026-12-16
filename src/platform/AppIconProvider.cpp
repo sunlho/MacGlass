@@ -1,12 +1,17 @@
 #include "platform/AppIconProvider.h"
+#include "core/PerfMonitor.h"
 
 #include <QByteArray>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QFont>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSvgRenderer>
+#include <QSet>
+#include <QThreadPool>
 #include <algorithm>
 
 #ifdef _WIN32
@@ -187,13 +192,27 @@ QByteArray builtinSvgData(const QString& key)
 
 } // namespace
 
-AppIconProvider::AppIconProvider()
+AppIconProvider::AppIconProvider(QString cacheDir)
     : QQuickImageProvider(QQuickImageProvider::Image, QQmlImageProviderBase::ForceAsynchronousImageLoading)
+    , m_cacheDir(std::move(cacheDir))
 {
+    if (!m_cacheDir.isEmpty()) {
+        QDir().mkpath(m_cacheDir);
+    }
+}
+
+QString AppIconProvider::diskCachePath(const QString& cacheKey) const
+{
+    if (m_cacheDir.isEmpty()) {
+        return {};
+    }
+    const QByteArray hash = QCryptographicHash::hash(cacheKey.toUtf8(), QCryptographicHash::Sha1).toHex();
+    return QDir(m_cacheDir).filePath(QString::fromLatin1(hash) + QStringLiteral(".png"));
 }
 
 QImage AppIconProvider::requestImage(const QString& id, QSize* size, const QSize& requestedSize)
 {
+    MG_PERF_SCOPE_EX("icon.requestImage", 120.0, id.left(64));
     const int px = std::clamp(
         std::max(requestedSize.width(), requestedSize.height()) > 0
             ? std::max(requestedSize.width(), requestedSize.height())
@@ -212,13 +231,39 @@ QImage AppIconProvider::requestImage(const QString& id, QSize* size, const QSize
         }
     }
 
+    const bool useDiskCache = !m_cacheDir.isEmpty()
+        && (id.startsWith(QLatin1String("lp/")) || id.startsWith(QLatin1String("exe/")));
+    const QString diskPath = useDiskCache ? diskCachePath(cacheKey) : QString();
+    if (!diskPath.isEmpty()) {
+        const QFileInfo fi(diskPath);
+        if (fi.exists() && fi.lastModified().daysTo(QDateTime::currentDateTime()) < 7) {
+            QImage cachedImg(diskPath);
+            if (!cachedImg.isNull()) {
+                cachedImg = cachedImg.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                {
+                    QMutexLocker lock(&m_mutex);
+                    if (m_cache.size() > 1024) {
+                        m_cache.clear();
+                    }
+                    m_cache.insert(cacheKey, cachedImg);
+                }
+                if (size) {
+                    *size = cachedImg.size();
+                }
+                return cachedImg;
+            }
+        }
+    }
+
     QImage img;
+    bool extractedReal = false;
     if (id.startsWith(QLatin1String("builtin/"))) {
         img = renderBuiltinIcon(id.mid(8), px);
     } else if (id.startsWith(QLatin1String("exe/"))) {
         const QByteArray b64 = id.mid(4).toUtf8();
         const QString exePath = QString::fromUtf8(QByteArray::fromBase64(b64, QByteArray::Base64UrlEncoding));
         img = extractExeIcon(exePath, px);
+        extractedReal = !img.isNull();
         if (img.isNull()) {
             img = renderFallbackTile(QFileInfo(exePath).completeBaseName(), px);
         }
@@ -229,15 +274,27 @@ QImage AppIconProvider::requestImage(const QString& id, QSize* size, const QSize
         if (img.isNull()) {
             img = renderFallbackTile(QFileInfo(filePath).suffix(), px);
         }
+    } else if (id.startsWith(QLatin1String("lp/"))) {
+        const QByteArray b64 = id.mid(3).toUtf8();
+        const QString target = QString::fromUtf8(QByteArray::fromBase64(b64, QByteArray::Base64UrlEncoding));
+        img = extractLaunchpadIcon(target, px);
+        extractedReal = !img.isNull();
+        if (img.isNull()) {
+            QString label = QFileInfo(target).completeBaseName();
+            if (label.isEmpty()) label = target;
+            img = renderFallbackTile(label, px);
+        }
     }
 
     if (img.isNull()) {
         img = renderFallbackTile(id, px);
+    } else if (extractedReal && !diskPath.isEmpty()) {
+        img.save(diskPath, "PNG");
     }
 
     {
         QMutexLocker lock(&m_mutex);
-        if (m_cache.size() > 256) {
+        if (m_cache.size() > 1024) {
             m_cache.clear();
         }
         m_cache.insert(cacheKey, img);
@@ -363,15 +420,22 @@ QImage AppIconProvider::roundClipImage(const QImage& src, int px)
     return out;
 }
 
+namespace {
+
+QMutex g_shapeMutex;
+QHash<QString, AppIconProvider::IconShapeKind> g_shapeCache;
+QSet<QString> g_shapePending;
+
+} // namespace
+
 AppIconProvider::IconShapeKind AppIconProvider::classifyExeIcon(const QString& exePath)
 {
-    static QMutex shapeMutex;
-    static QHash<QString, IconShapeKind> shapeCache;
+    MG_PERF_SCOPE_EX("icon.classifyExe", 16.0, exePath);
     const QString key = exePath.toLower();
     {
-        QMutexLocker lock(&shapeMutex);
-        const auto it = shapeCache.constFind(key);
-        if (it != shapeCache.constEnd()) {
+        QMutexLocker lock(&g_shapeMutex);
+        const auto it = g_shapeCache.constFind(key);
+        if (it != g_shapeCache.constEnd()) {
             return *it;
         }
     }
@@ -379,23 +443,79 @@ AppIconProvider::IconShapeKind AppIconProvider::classifyExeIcon(const QString& e
     const QImage raw = extractRawExeIcon(exePath, 256);
     const IconShapeKind kind = analyzeIconImage(raw).kind;
     {
-        QMutexLocker lock(&shapeMutex);
-        if (shapeCache.size() > 256) {
-            shapeCache.clear();
+        QMutexLocker lock(&g_shapeMutex);
+        if (g_shapeCache.size() > 512) {
+            g_shapeCache.clear();
         }
-        shapeCache.insert(key, kind);
+        g_shapeCache.insert(key, kind);
     }
     return kind;
+}
+
+AppIconProvider::IconShapeKind AppIconProvider::classifyExeIconNonBlocking(
+    const QString& exePath, std::function<void()> onReady)
+{
+    if (exePath.isEmpty()) {
+        return IconShapeKind::Jail;
+    }
+    const QString key = exePath.toLower();
+    {
+        QMutexLocker lock(&g_shapeMutex);
+        const auto it = g_shapeCache.constFind(key);
+        if (it != g_shapeCache.constEnd()) {
+            return *it;
+        }
+        if (g_shapePending.contains(key)) {
+            return IconShapeKind::Bleed;
+        }
+        g_shapePending.insert(key);
+    }
+
+    QThreadPool::globalInstance()->start([exePath, key, cb = std::move(onReady)]() {
+        const QImage raw = extractRawExeIcon(exePath, 256);
+        const IconShapeKind kind = analyzeIconImage(raw).kind;
+        {
+            QMutexLocker lock(&g_shapeMutex);
+            if (g_shapeCache.size() > 512) {
+                g_shapeCache.clear();
+            }
+            g_shapeCache.insert(key, kind);
+            g_shapePending.remove(key);
+        }
+        if (cb) {
+            cb();
+        }
+    });
+
+    return IconShapeKind::Bleed;
 }
 
 QImage AppIconProvider::extractRawExeIcon(const QString& exePath, int px)
 {
 #ifdef _WIN32
-    if (exePath.isEmpty() || !QFileInfo::exists(exePath)) {
+    if (exePath.isEmpty()) {
         return {};
     }
+    const bool isShellPath = exePath.startsWith(QLatin1String("shell:"), Qt::CaseInsensitive);
+    if (!isShellPath) {
+        if (!QFileInfo::exists(exePath)) {
+            return {};
+        }
+        // 直接图片文件（如 Steam librarycache *_icon.jpg / .png）
+        const QString ext = QFileInfo(exePath).suffix().toLower();
+        if (ext == QLatin1String("png") || ext == QLatin1String("jpg") || ext == QLatin1String("jpeg")
+            || ext == QLatin1String("webp") || ext == QLatin1String("bmp")) {
+            QImage direct(exePath);
+            if (!direct.isNull()) {
+                return direct.scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                             .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            }
+        }
+    }
     // Windows Shell API (SHCreateItemFromParsingName / SHGetFileInfoW) 严格要求反斜杠路径
-    const std::wstring wPath = QDir::toNativeSeparators(exePath).toStdWString();
+    const std::wstring wPath = isShellPath
+        ? exePath.toStdWString()
+        : QDir::toNativeSeparators(exePath).toStdWString();
 
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     const bool needUninit = SUCCEEDED(comHr);
@@ -475,6 +595,10 @@ QImage AppIconProvider::extractRawExeIcon(const QString& exePath, int px)
         return hiRes;
     }
 
+    if (isShellPath) {
+        return {};
+    }
+
     HICON hIcon = nullptr;
     static constexpr IID kIidIImageList = {
         0x46EB5926, 0x582E, 0x4017, {0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50}
@@ -537,6 +661,72 @@ QImage AppIconProvider::extractExeIcon(const QString& exePath, int px) const
     }
     // Jail：返回纯净透明图标，由 QML 矢量圆角白底磁贴承载
     return raw;
+}
+
+QImage AppIconProvider::extractLaunchpadIcon(const QString& pathOrShell, int px)
+{
+    const QImage raw = extractRawExeIcon(pathOrShell, px);
+    if (raw.isNull()) {
+        return {};
+    }
+    const ShapeAnalysis shape = analyzeIconImage(raw);
+    if (shape.kind == IconShapeKind::Bleed) {
+        // 与 macOS 图标视觉尺寸对齐（82% 圆角方块，四周留白 9%）
+        QImage out(px, px, QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+        const qreal inset = px * 0.09;
+        const qreal inner = px - inset * 2.0;
+        const QImage clipped = roundClipImage(raw, std::max(16, static_cast<int>(std::round(inner))));
+        QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.drawImage(QRectF(inset, inset, inner, inner), clipped);
+        return out;
+    }
+    if (shape.kind == IconShapeKind::Full) {
+        const double scale = static_cast<double>(raw.width()) / 64.0;
+        const QRect crop(
+            std::clamp(static_cast<int>(std::floor(shape.minX * scale)), 0, raw.width() - 1),
+            std::clamp(static_cast<int>(std::floor(shape.minY * scale)), 0, raw.height() - 1),
+            std::clamp(static_cast<int>(std::ceil(shape.bw * scale)), 1, raw.width()),
+            std::clamp(static_cast<int>(std::ceil(shape.bw * scale)), 1, raw.height()));
+        const QImage cropped = raw.copy(crop.intersected(raw.rect()));
+        QImage out(px, px, QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+        const qreal inset = px * 0.09;
+        const qreal inner = px - inset * 2.0;
+        const QImage clipped = roundClipImage(
+            cropped.scaled(std::max(16, static_cast<int>(std::round(inner))),
+                           std::max(16, static_cast<int>(std::round(inner))),
+                           Qt::IgnoreAspectRatio, Qt::SmoothTransformation),
+            std::max(16, static_cast<int>(std::round(inner))));
+        QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.drawImage(QRectF(inset, inset, inner, inner), clipped);
+        return out;
+    }
+    // Jail：小/不规则 exe 图标放进 macOS 浅色圆角方块底板（inset 9%, radius 22.5%，图标居中占 52%）
+    QImage out(px, px, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    const qreal inset = px * 0.09;
+    const qreal inner = px - inset * 2.0;
+    const QRectF plateRect(inset, inset, inner, inner);
+    QLinearGradient grad(plateRect.topLeft(), plateRect.bottomLeft());
+    grad.setColorAt(0.0, QColor(255, 255, 255));
+    grad.setColorAt(1.0, QColor(236, 236, 240));
+    p.setBrush(grad);
+    p.setPen(QPen(QColor(0, 0, 0, 26), std::max(1.0, px * 0.008)));
+    p.drawRoundedRect(plateRect, inner * 0.225, inner * 0.225);
+
+    const qreal iconSize = px * 0.52;
+    const QRectF iconRect((px - iconSize) * 0.5, (px - iconSize) * 0.5, iconSize, iconSize);
+    p.drawImage(iconRect, raw);
+    return out;
 }
 
 QImage AppIconProvider::renderFallbackTile(const QString& label, int px) const

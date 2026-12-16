@@ -31,6 +31,7 @@ QVector<PinnedAppItem> SettingsStore::defaultPinnedApps()
 {
     return {
         {QStringLiteral("finder"), QStringLiteral("计算机"), QStringLiteral("finder"), QStringLiteral("explorer"), QStringLiteral("explorer")},
+        {QStringLiteral("launchpad"), QStringLiteral("启动台"), QStringLiteral("launchpad"), QStringLiteral("__spotlight__"), QString()},
         {QStringLiteral("browser"), QStringLiteral("浏览器"), QStringLiteral("browser"), QStringLiteral("msedge"), QStringLiteral("msedge")},
         {QStringLiteral("terminal"), QStringLiteral("终端"), QStringLiteral("terminal"), QStringLiteral("wt"), QStringLiteral("windowsterminal")},
         {QStringLiteral("notes"), QStringLiteral("备忘录"), QStringLiteral("notes"), QStringLiteral("notepad"), QStringLiteral("notepad")},

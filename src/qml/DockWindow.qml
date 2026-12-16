@@ -377,8 +377,8 @@ Window {
         function onRecycleCountChanged() { root.syncDockModel(false) }
         function onForegroundFullscreenChanged() { root.updateAutoHideState() }
         function onVirtualTargetTriggered(target) {
-            if (target === "__spotlight__") {
-                root.showBanner("启动台 / 聚焦搜索模块迁移中")
+            if (target === "__spotlight__" || target === "__launchpad__") {
+                launchpadController.toggle()
             } else if (target === "__startmenu__") {
                 root.showBanner("开始菜单模块迁移中")
             }
@@ -1215,19 +1215,22 @@ Window {
 
                     Item {
                         id: iconWrap
-                        readonly property bool hasMinThumb: model.kind === "minimized" && model.thumbUrl && model.thumbUrl.length > 0
+                        readonly property bool isMinimizedTile: model.kind === "minimized"
+                        readonly property bool hasMinThumb: isMinimizedTile && model.thumbUrl && model.thumbUrl.length > 0
                         x: root.baseTile * 0.10
                         y: root.baseTile * 0.10
                         width: root.baseTile * 0.80
                         height: root.baseTile * 0.80
                         opacity: tileMouse.pressed && !root.dragActive ? 0.58 : 1.0
 
-                        // 1. 最小化窗口真实截图缩略图 + 右下角应用小图标角标（1:1 原版 .dock-min-tile）
+                        // 1. 最小化窗口卡片：有截图时显示真实窗口缩略图，冷启动尚无截图时显示 macOS 迷你窗口占位框 + 右下角应用小图标角标
                         Item {
-                            visible: iconWrap.hasMinThumb
+                            visible: iconWrap.isMinimizedTile
                             anchors.fill: parent
 
+                            // 有真实缩略图
                             Rectangle {
+                                visible: iconWrap.hasMinThumb
                                 anchors.centerIn: parent
                                 width: minThumbImg.paintedWidth + 2
                                 height: minThumbImg.paintedHeight + 2
@@ -1239,6 +1242,7 @@ Window {
 
                             Image {
                                 id: minThumbImg
+                                visible: iconWrap.hasMinThumb
                                 anchors.fill: parent
                                 anchors.margins: 1
                                 source: iconWrap.hasMinThumb ? model.thumbUrl : ""
@@ -1249,9 +1253,72 @@ Window {
                                 fillMode: Image.PreserveAspectFit
                             }
 
+                            // 冷启动时已最小化的窗口（尚无截图）：macOS 风格迷你窗口框（标题栏 + 三色圆点 + 居中淡色应用水印）
+                            Rectangle {
+                                visible: !iconWrap.hasMinThumb
+                                anchors.centerIn: parent
+                                width: parent.width * 0.94
+                                height: parent.height * 0.74
+                                radius: Math.max(5, root.baseTile * 0.10)
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: root.isDark ? Qt.rgba(0.26, 0.27, 0.31, 0.94) : Qt.rgba(0.96, 0.96, 0.98, 0.96) }
+                                    GradientStop { position: 1.0; color: root.isDark ? Qt.rgba(0.16, 0.17, 0.20, 0.94) : Qt.rgba(0.88, 0.89, 0.92, 0.96) }
+                                }
+                                border.width: 1
+                                border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.14)
+                                clip: true
+
+                                // 顶部迷你标题栏
+                                Rectangle {
+                                    anchors.top: parent.top
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    height: Math.max(6, parent.height * 0.24)
+                                    color: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
+
+                                    Row {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Math.max(3, parent.height * 0.35)
+                                        spacing: Math.max(2, parent.height * 0.24)
+                                        readonly property real dotSize: Math.max(2.5, parent.height * 0.36)
+
+                                        Rectangle { width: parent.dotSize; height: parent.dotSize; radius: width / 2; color: "#ff5f57" }
+                                        Rectangle { width: parent.dotSize; height: parent.dotSize; radius: width / 2; color: "#febc2e" }
+                                        Rectangle { width: parent.dotSize; height: parent.dotSize; radius: width / 2; color: "#28c840" }
+                                    }
+                                }
+
+                                // 窗口内容区柔和骨架横条
+                                Column {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.top: parent.top
+                                    anchors.topMargin: Math.max(6, parent.height * 0.24) + Math.max(3, parent.height * 0.12)
+                                    anchors.leftMargin: Math.max(4, parent.width * 0.12)
+                                    anchors.rightMargin: Math.max(4, parent.width * 0.22)
+                                    spacing: Math.max(2.5, parent.height * 0.10)
+
+                                    Rectangle {
+                                        width: parent.width * 0.85
+                                        height: Math.max(2, parent.height * 0.12)
+                                        radius: height / 2
+                                        color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+                                    }
+                                    Rectangle {
+                                        width: parent.width * 0.58
+                                        height: Math.max(2, parent.height * 0.12)
+                                        radius: height / 2
+                                        color: root.isDark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(0, 0, 0, 0.08)
+                                    }
+                                }
+                            }
+
+                            // 右下角应用小图标角标
                             Image {
-                                width: parent.width * 0.42
-                                height: parent.height * 0.42
+                                width: parent.width * 0.44
+                                height: parent.height * 0.44
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
                                 anchors.rightMargin: -2
@@ -1267,7 +1334,7 @@ Window {
 
                         // 2. 常规应用图标（含原版 .jail 浅色圆角白底磁贴）
                         Item {
-                            visible: !iconWrap.hasMinThumb
+                            visible: !iconWrap.isMinimizedTile
                             anchors.fill: parent
 
                             Rectangle {

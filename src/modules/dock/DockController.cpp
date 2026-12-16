@@ -1,4 +1,5 @@
 #include "modules/dock/DockController.h"
+#include "core/PerfMonitor.h"
 #include "platform/AppIconProvider.h"
 #include "platform/WindowThumbnailProvider.h"
 
@@ -119,6 +120,7 @@ QString DockController::displayNameForWindow(const NativeWindowInfo& win)
 
 void DockController::refreshNow()
 {
+    MG_PERF_SCOPE("dock.refreshNow");
     if (!m_windowManager || !m_settings) {
         return;
     }
@@ -129,6 +131,7 @@ void DockController::refreshNow()
     QHash<QString, QVector<NativeWindowInfo>> byProc;
     QHash<QString, QVariantList> nextByProc;
     QSet<quint64> aliveHwnds;
+    QVector<quint64> captureTargets;
     ++m_thumbTickCounter;
     for (const auto& w : windows) {
         byProc[w.processName].push_back(w);
@@ -142,10 +145,13 @@ void DockController::refreshNow()
         winItem.insert(QStringLiteral("iconUrl"), makeExeIconUrl(w.exePath));
         nextByProc[w.processName].push_back(std::move(winItem));
 
-        // 为前景窗口或尚未缓存的可见窗口预先截取缩略图（这样最小化后立刻有真实画面）
+        // 收集需要预截取缩略图的可见窗口，交由后台线程异步 PrintWindow（绝不阻塞主线程）
         if (!w.isMinimized && (w.isForeground || !WindowThumbnailProvider::hasCachedThumbnail(w.hwnd))) {
-            WindowThumbnailProvider::captureAndCache(w.hwnd, 320);
+            captureTargets.push_back(w.hwnd);
         }
+    }
+    if (!captureTargets.isEmpty()) {
+        WindowThumbnailProvider::captureAsync(captureTargets, 320);
     }
     m_windowsByProcess = std::move(nextByProc);
     WindowThumbnailProvider::pruneStaleThumbnails(aliveHwnds);
@@ -153,20 +159,53 @@ void DockController::refreshNow()
     // 1. 左区：固定应用
     QVariantList nextPinned;
     QSet<QString> matchedProcs;
-    for (const auto& app : m_settings->pinnedApps()) {
+    const auto& pinnedList = m_settings->pinnedApps();
+    QSet<QString> explicitPinnedProcs;
+    for (const auto& app : pinnedList) {
+        const QString key = !app.processMatch.isEmpty()
+            ? app.processMatch.toLower()
+            : (!app.target.startsWith(QLatin1String("__"))
+                   ? QFileInfo(app.target).completeBaseName().toLower()
+                   : QString());
+        if (!key.isEmpty()) {
+            explicitPinnedProcs.insert(key);
+        }
+    }
+    for (const auto& app : pinnedList) {
         const QString matchKey = !app.processMatch.isEmpty()
             ? app.processMatch.toLower()
             : (!app.target.startsWith(QLatin1String("__"))
                    ? QFileInfo(app.target).completeBaseName().toLower()
                    : QString());
+        QString effectiveMatchKey = matchKey;
         bool running = false;
         quint64 activeHwnd = 0;
         QString matchedExe;
 
-        if (!matchKey.isEmpty() && byProc.contains(matchKey)) {
-            const auto& procWins = byProc[matchKey];
-            running = !procWins.isEmpty();
-            matchedProcs.insert(matchKey);
+        QStringList candidateKeys;
+        if (!matchKey.isEmpty()) {
+            candidateKeys.push_back(matchKey);
+            if (matchKey == QLatin1String("windowsterminal")) {
+                // 未安装 Windows Terminal 时，默认终端会回退启动 pwsh / powershell / cmd
+                for (const QString& fb : {QStringLiteral("pwsh"), QStringLiteral("powershell"), QStringLiteral("cmd")}) {
+                    if (!explicitPinnedProcs.contains(fb)) {
+                        candidateKeys.push_back(fb);
+                    }
+                }
+            }
+        }
+
+        for (const QString& key : candidateKeys) {
+            if (!byProc.contains(key)) {
+                continue;
+            }
+            const auto& procWins = byProc[key];
+            if (procWins.isEmpty()) {
+                continue;
+            }
+            effectiveMatchKey = key;
+            running = true;
+            matchedProcs.insert(key);
             for (const auto& w : procWins) {
                 if (matchedExe.isEmpty()) {
                     matchedExe = w.exePath;
@@ -175,9 +214,10 @@ void DockController::refreshNow()
                     activeHwnd = w.hwnd;
                 }
             }
-            if (activeHwnd == 0 && !procWins.isEmpty()) {
+            if (activeHwnd == 0) {
                 activeHwnd = procWins.first().hwnd;
             }
+            break;
         }
         // 若应用已缩进系统托盘（无可见窗口），同样点亮运行小圆点（1:1 原版 matchingTray）
         if (!running && m_trayHost && !matchKey.isEmpty() && m_trayHost->hasProcess(matchKey)) {
@@ -187,14 +227,28 @@ void DockController::refreshNow()
 
         QString iconUrl;
         bool useJail = false;
+        const QString iconBase = QFileInfo(app.icon).completeBaseName().toLower();
+        const bool isTerminalPin = (matchKey == QLatin1String("windowsterminal")
+            || matchKey == QLatin1String("wt")
+            || iconBase == QLatin1String("windowsterminal")
+            || iconBase == QLatin1String("wt"));
         if (!app.icon.isEmpty() && !app.icon.contains(QLatin1Char('/')) && !app.icon.contains(QLatin1Char('\\'))) {
             iconUrl = makeBuiltinIconUrl(app.icon);
+        } else if (isTerminalPin) {
+            // Windows Terminal 原生图标为横向矩形，套白底 Jail 显突兀；统一使用内置深色终端图标
+            iconUrl = makeBuiltinIconUrl(QStringLiteral("terminal"));
         } else if (!matchedExe.isEmpty()) {
             iconUrl = makeExeIconUrl(matchedExe);
-            useJail = (AppIconProvider::classifyExeIcon(matchedExe) == AppIconProvider::IconShapeKind::Jail);
+            auto onReady = [this]() {
+                QMetaObject::invokeMethod(this, &DockController::refreshNow, Qt::QueuedConnection);
+            };
+            useJail = (AppIconProvider::classifyExeIconNonBlocking(matchedExe, onReady) == AppIconProvider::IconShapeKind::Jail);
         } else if (QFileInfo::exists(app.target)) {
             iconUrl = makeExeIconUrl(app.target);
-            useJail = (AppIconProvider::classifyExeIcon(app.target) == AppIconProvider::IconShapeKind::Jail);
+            auto onReady = [this]() {
+                QMetaObject::invokeMethod(this, &DockController::refreshNow, Qt::QueuedConnection);
+            };
+            useJail = (AppIconProvider::classifyExeIconNonBlocking(app.target, onReady) == AppIconProvider::IconShapeKind::Jail);
         } else {
             iconUrl = makeBuiltinIconUrl(QStringLiteral("finder"));
         }
@@ -203,7 +257,7 @@ void DockController::refreshNow()
         item.insert(QStringLiteral("id"), app.id);
         item.insert(QStringLiteral("name"), app.name);
         item.insert(QStringLiteral("target"), app.target);
-        item.insert(QStringLiteral("processName"), matchKey);
+        item.insert(QStringLiteral("processName"), effectiveMatchKey);
         item.insert(QStringLiteral("exePath"), matchedExe);
         item.insert(QStringLiteral("iconUrl"), iconUrl);
         item.insert(QStringLiteral("useJail"), useJail);
@@ -237,14 +291,21 @@ void DockController::refreshNow()
             }
         }
 
+        const bool isTerminalProc = (w.processName == QLatin1String("windowsterminal"));
         QVariantMap item;
         item.insert(QStringLiteral("id"), QStringLiteral("run:%1").arg(w.processName));
         item.insert(QStringLiteral("name"), displayNameForWindow(w));
         item.insert(QStringLiteral("title"), w.title);
         item.insert(QStringLiteral("processName"), w.processName);
         item.insert(QStringLiteral("exePath"), w.exePath);
-        item.insert(QStringLiteral("iconUrl"), makeExeIconUrl(w.exePath));
-        item.insert(QStringLiteral("useJail"), AppIconProvider::classifyExeIcon(w.exePath) == AppIconProvider::IconShapeKind::Jail);
+        item.insert(QStringLiteral("iconUrl"), isTerminalProc
+            ? makeBuiltinIconUrl(QStringLiteral("terminal"))
+            : makeExeIconUrl(w.exePath));
+        item.insert(QStringLiteral("useJail"), isTerminalProc
+            ? false
+            : (AppIconProvider::classifyExeIconNonBlocking(w.exePath, [this]() {
+                  QMetaObject::invokeMethod(this, &DockController::refreshNow, Qt::QueuedConnection);
+              }) == AppIconProvider::IconShapeKind::Jail));
         item.insert(QStringLiteral("running"), true);
         item.insert(QStringLiteral("hwnd"), bestHwnd);
         nextRunning.push_back(std::move(item));
@@ -284,7 +345,10 @@ void DockController::refreshNow()
                     WindowThumbnailProvider::hasCachedThumbnail(w.hwnd)
                         ? QStringLiteral("image://winthumb/%1").arg(w.hwnd)
                         : QString());
-        item.insert(QStringLiteral("useJail"), AppIconProvider::classifyExeIcon(w.exePath) == AppIconProvider::IconShapeKind::Jail);
+        item.insert(QStringLiteral("useJail"),
+                    AppIconProvider::classifyExeIconNonBlocking(w.exePath, [this]() {
+                        QMetaObject::invokeMethod(this, &DockController::refreshNow, Qt::QueuedConnection);
+                    }) == AppIconProvider::IconShapeKind::Jail);
         item.insert(QStringLiteral("hwnd"), w.hwnd);
         nextMinimized.push_back(std::move(item));
     }
@@ -402,12 +466,16 @@ void DockController::pinRunningApp(const QString& name, const QString& processNa
     if (exePath.isEmpty()) {
         return;
     }
+    QString normalizedProc = processName.toLower();
+    if (normalizedProc == QLatin1String("wt")) {
+        normalizedProc = QStringLiteral("windowsterminal");
+    }
     PinnedAppItem item;
-    item.id = QStringLiteral("pin-%1").arg(processName.toLower());
+    item.id = QStringLiteral("pin-%1").arg(normalizedProc);
     item.name = name;
-    item.icon = exePath;
+    item.icon = (normalizedProc == QLatin1String("windowsterminal")) ? QStringLiteral("terminal") : exePath;
     item.target = exePath;
-    item.processMatch = processName.toLower();
+    item.processMatch = normalizedProc;
     m_settings->pinApp(item);
 }
 
@@ -475,6 +543,10 @@ QString DockController::pinDroppedPath(const QString& rawPath)
 
     if (ext == QLatin1String("exe")) {
         processMatch = targetFi.completeBaseName().toLower();
+        // wt.exe 是启动壳，实际运行进程为 WindowsTerminal.exe
+        if (processMatch == QLatin1String("wt")) {
+            processMatch = QStringLiteral("windowsterminal");
+        }
     }
     if (displayName.isEmpty()) {
         displayName = targetFi.fileName();
@@ -484,7 +556,13 @@ QString DockController::pinDroppedPath(const QString& rawPath)
     item.id = QStringLiteral("pin-%1").arg(
         processMatch.isEmpty() ? QString::number(qHash(targetPath.toLower())) : processMatch);
     item.name = displayName;
-    item.icon = targetFi.isDir() ? QStringLiteral("folder") : targetPath;
+    if (targetFi.isDir()) {
+        item.icon = QStringLiteral("folder");
+    } else if (processMatch == QLatin1String("windowsterminal")) {
+        item.icon = QStringLiteral("terminal");
+    } else {
+        item.icon = targetPath;
+    }
     item.target = targetPath;
     item.processMatch = processMatch;
     m_settings->pinApp(item);
@@ -570,13 +648,27 @@ bool DockController::openFilesWithApp(const QString& target, const QString& exeP
         return anyOk;
     }
 
-    // 2. Windows 终端：在第一个文件所在目录打开终端
+    // 2. Windows 终端：在第一个文件所在目录打开终端（未安装 wt 时自动回退到 pwsh / powershell / cmd）
     if (proc == QLatin1String("wt") || proc == QLatin1String("windowsterminal")) {
         const QFileInfo firstFi(localFiles.first());
         const QString dir = firstFi.isDir()
             ? QDir::toNativeSeparators(firstFi.absoluteFilePath())
             : QDir::toNativeSeparators(firstFi.absolutePath());
-        return m_windowManager->launchWithArgs(QStringLiteral("wt"), QStringLiteral("-d \"%1\"").arg(dir));
+        const QString wtArgs = QStringLiteral("-d \"%1\"").arg(dir);
+        if ((QFileInfo::exists(app) && m_windowManager->launchWithArgs(app, wtArgs))
+            || m_windowManager->launchWithArgs(QStringLiteral("wt"), wtArgs)) {
+            QTimer::singleShot(600, this, &DockController::refreshNow);
+            return true;
+        }
+        const QString escapedDir = QString(dir).replace(QLatin1Char('\''), QStringLiteral("''"));
+        const QString psArgs = QStringLiteral("-NoExit -Command \"Set-Location -LiteralPath '%1'\"").arg(escapedDir);
+        const bool ok = m_windowManager->launchWithArgs(QStringLiteral("pwsh.exe"), psArgs)
+            || m_windowManager->launchWithArgs(QStringLiteral("powershell.exe"), psArgs)
+            || m_windowManager->launchWithArgs(QStringLiteral("cmd.exe"), QStringLiteral("/K cd /d \"%1\"").arg(dir));
+        if (ok) {
+            QTimer::singleShot(600, this, &DockController::refreshNow);
+        }
+        return ok;
     }
 
     // 3. 记事本一次仅接受单个文件路径，多文件时逐个打开
