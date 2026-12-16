@@ -25,6 +25,7 @@ Window {
     property bool memPopoverOpen: false
     property real memPopoverX: Math.max(8, width - 224 - 160)
     property real quickCcPopoverX: Math.max(8, width - 248 - 10)
+    property var lastForegroundHwnd: menuBarController.foregroundHwnd
 
     // 仅真正需要菜单栏弹窗/下拉菜单接管整窗输入时才关闭穿透；灵动岛展开时保持左右空白区 100% 穿透
     readonly property bool anyLeftMenuOpen: appleMenu.visible || appMenu.visible || fileMenu.visible
@@ -68,7 +69,7 @@ Window {
     x: Screen.virtualX
     y: Screen.virtualY
     width: Screen.width
-    height: 480
+    height: 520
     visible: true
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
@@ -77,6 +78,13 @@ Window {
     Component.onCompleted: {
         win32Window.applyShellOverlayStyle(mbRoot, false)
         bootSlideIn.start()
+    }
+
+    // 焦点离开菜单栏窗口（例如点击微信/其他应用窗口、点击 Dock 图标或 Alt+Tab 切窗）时自动收起灵动岛
+    onActiveChanged: {
+        if (!active && dynamicIsland.expanded) {
+            dynamicIsland.collapse()
+        }
     }
 
     NumberAnimation {
@@ -124,6 +132,12 @@ Window {
     Connections {
         target: menuBarController
         function onStateChanged() {
+            if (menuBarController.foregroundHwnd !== mbRoot.lastForegroundHwnd) {
+                mbRoot.lastForegroundHwnd = menuBarController.foregroundHwnd
+                if (dynamicIsland.expanded) {
+                    dynamicIsland.collapse()
+                }
+            }
             if (!mbRoot.coverMode || menuBarController.gameFullscreen) {
                 mbRoot.topEdgeRevealed = false
                 topEdgeDwellTimer.stop()
@@ -438,6 +452,7 @@ Window {
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onClicked: function(mouse) {
+                                mbRoot.closeAllPopovers()
                                 trayCell.syncRect()
                                 var p = trayCell.mapToItem(mbRoot.contentItem, trayCell.width / 2, mbRoot.barHeight)
                                 var dpr = Screen.devicePixelRatio || 1.0
@@ -450,6 +465,7 @@ Window {
                             }
                             onDoubleClicked: function(mouse) {
                                 if (mouse.button !== Qt.LeftButton) return
+                                mbRoot.closeAllPopovers()
                                 trayCell.syncRect()
                                 var p = trayCell.mapToItem(mbRoot.contentItem, trayCell.width / 2, mbRoot.barHeight)
                                 var dpr = Screen.devicePixelRatio || 1.0

@@ -31,7 +31,7 @@
 - [x] 验证 `cmake --build` 与 `cpack` 自动部署 Qt6/MinGW DLL 生成独立 ZIP 包
 - [x] 配置 Windows `.rc` 资源文件（嵌入应用图标 `build/icon.png` -> `.ico`、版本信息与 Per-Monitor V2 DPI Manifest）
 - [x] 接入 Inno Setup 6（`cpack -G INNOSETUP`），迁移 `build/installer.nsh` 安装/卸载逻辑
-- [ ] 引入 `spdlog`（通过 Conan 2）建立文件日志与崩溃捕获（MiniDump）
+- [x] 引入 `spdlog`（通过 Conan 2）建立文件日志与崩溃捕获（MiniDump）：`src/core/Logger.*` 接管 `qInstallMessageHandler` 滚动写入 `%APPDATA%\mac-glass-shell\logs\macglass.log`，并通过 `SetUnhandledExceptionFilter` 写入 `crashes/*.dmp` 同时在崩溃前自动恢复 Windows 原生任务栏
 
 ---
 
@@ -102,7 +102,8 @@
 - [x] **灵动岛（Dynamic Island）**（第 1 批核心灵魂已完成）：
   - [x] 顶部常驻物理弹簧形变胶囊（空闲/悬停/紧凑/展开/提示/HUD/拖拽）
   - [x] 正在播放（SMTC 实时歌名/歌手/封面 + 动态声波 + 播放控制）、专注番茄钟计时（25m/5m）、原生 COM 音量 HUD、文件暂存架拖入、AI 通知本地 HTTP 接口（`POST http://127.0.0.1:43821/notify/<source>`）
-  - [ ] 第 2 批：中枢工作台扩展 Tab（日程、待办、天气、系统曲线、剪贴板历史、随笔记等按需迁移）
+  - [x] 天气中枢（`WeatherService` + `WeatherPanel.qml`）：1:1 复刻原版 Open-Meteo 实况渐变卡（体感/湿度/日出/日落/风速/紫外线）、24 小时逐时预报、7 日温度区间渐变条、中文城市搜索与 IP 自动定位，无缝读写 `%APPDATA%\mac-glass-shell\hub.json`
+  - [ ] 第 2 批其余中枢扩展 Tab（日程、待办、系统曲线、剪贴板历史、随笔记等按需迁移）
 
 ---
 

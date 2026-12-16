@@ -2,12 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
+import "components"
 
 Item {
     id: islandRoot
 
     property bool expanded: false
-    property string activeTab: "music" // music | timer | shelf
+    property string activeTab: settingsStore.islandLastTab || "music" // music | timer | weather | shelf
     property bool dragHovering: false
     property bool hovered: islandHover.hovered
 
@@ -26,7 +27,12 @@ Item {
     // 1:1 复刻原版 island.js islTarget(mode) 尺寸（宽、高、底部圆角）
     readonly property real targetW: {
         if (mode === "drag") return 400
-        if (mode === "expanded") return 460
+        if (mode === "expanded") {
+            if (activeTab === "weather") {
+                return Math.min(780, (parent ? parent.width : 1280) - 24)
+            }
+            return 460
+        }
         if (mode === "alert") return alertMulti ? 400 : 380
         if (mode === "hud") return 320
         if (mode === "compact") return hovered ? 281 : 268
@@ -34,14 +40,14 @@ Item {
     }
     readonly property real targetH: {
         if (mode === "drag") return 108
-        if (mode === "expanded") return 214
+        if (mode === "expanded") return activeTab === "weather" ? 470 : 214
         if (mode === "alert") return alertMulti ? 84 : 64
         if (mode === "hud") return 32
         if (mode === "compact") return hovered ? 26 : 24
         return hovered ? 26 : 24
     }
     readonly property real targetR: {
-        if (mode === "expanded") return 36
+        if (mode === "expanded") return activeTab === "weather" ? 40 : 36
         if (mode === "drag") return 30
         if (mode === "alert") return alertMulti ? 26 : 24
         if (mode === "hud") return 16
@@ -57,11 +63,14 @@ Item {
     readonly property bool isInteractiveOpen: expanded || dragHovering
 
     anchors.horizontalCenter: parent.horizontalCenter
-    width: 480
-    height: 260
+    width: Math.min(820, parent ? parent.width : 820)
+    height: 500
 
     function openWithSmartTab() {
-        if (islandController.pomoActive && !islandController.mediaPlaying) {
+        var saved = settingsStore.islandLastTab
+        if (saved === "music" || saved === "timer" || saved === "weather" || saved === "shelf") {
+            activeTab = saved
+        } else if (islandController.pomoActive && !islandController.mediaPlaying) {
             activeTab = "timer"
         } else if (islandController.hasMedia) {
             activeTab = "music"
@@ -71,10 +80,17 @@ Item {
             activeTab = "timer"
         }
         expanded = true
+        if (activeTab === "weather") {
+            weatherPanel.ensureLoaded()
+        }
+        if (Window.window) {
+            Window.window.requestActivate()
+        }
     }
 
     function collapse() {
         expanded = false
+        weatherService.clearSearchResults()
     }
 
     // ---- 1:1 原版贴顶刘海左右 9x9 内凹外翻圆角耳朵 (#island-anchor::before / ::after) ----
@@ -555,6 +571,7 @@ Item {
                             model: [
                                 { id: "music", label: "正在播放", badge: 0 },
                                 { id: "timer", label: "专注计时", badge: 0 },
+                                { id: "weather", label: "天气", badge: 0 },
                                 { id: "shelf", label: "文件架", badge: islandController.shelfItems.length }
                             ]
                             delegate: Rectangle {
@@ -604,7 +621,13 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: islandRoot.activeTab = modelData.id
+                                    onClicked: {
+                                        islandRoot.activeTab = modelData.id
+                                        settingsStore.islandLastTab = modelData.id
+                                        if (modelData.id === "weather") {
+                                            weatherPanel.ensureLoaded()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -635,8 +658,17 @@ Item {
                 }
             }
 
+            // 天气页签：1:1 原版双栏布局（左实况渐变卡 + 右 24 小时与 7 日预报）
+            WeatherPanel {
+                id: weatherPanel
+                visible: islandRoot.activeTab === "weather"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
+
             // 统一深色卡片内容区 (.hub-card)：切换任意页签外框高度与四周边距完全一致
             Rectangle {
+                visible: islandRoot.activeTab !== "weather"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 18

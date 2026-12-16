@@ -1,16 +1,20 @@
+#include <QDebug>
 #include <QDir>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QUrl>
 
 #include "core/AppConfig.h"
 #include "core/LaunchOptions.h"
+#include "core/Logger.h"
 #include "core/PerfMonitor.h"
 #include "core/SettingsStore.h"
 #include "core/SingleInstanceGuard.h"
 #include "modules/dock/DockController.h"
 #include "modules/island/IslandController.h"
+#include "modules/island/WeatherService.h"
 #include "modules/launchpad/LaunchpadController.h"
 #include "modules/launchpad/LaunchpadStore.h"
 #include "modules/menubar/MenuBarController.h"
@@ -33,18 +37,20 @@ int main(int argc, char* argv[])
     app.setApplicationVersion(QStringLiteral("1.5.0"));
 
     const macglass::LaunchOptions options = macglass::LaunchOptions::parse(app);
+    macglass::AppConfig config;
+    macglass::Logger::init(config.userDataDir());
 
     macglass::SingleInstanceGuard singleInstance(QStringLiteral("MacGlass.QtShell.SingleInstance"));
     const int waitMs = options.afterUpdate ? options.lockWaitMs : 0;
     if (!singleInstance.tryAcquire(waitMs)) {
         singleInstance.notifyPrimaryInstance(options.rawArguments);
+        macglass::Logger::shutdown();
         return 0;
     }
     singleInstance.startServer();
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
-    macglass::AppConfig config;
     macglass::PerfMonitor perfMonitor(config.userDataDir());
     perfMonitor.startWatchdog();
     macglass::SettingsStore settingsStore(config.userDataDir());
@@ -53,6 +59,11 @@ int main(int argc, char* argv[])
     macglass::TrayHost trayHost;
     trayHost.setInterceptEnabled(settingsStore.hideWindowsTaskbar());
     macglass::DockBlurOverlay dockBlur;
+    macglass::Logger::setEmergencyCleanup([&taskbarManager, &trayHost, &dockBlur]() {
+        dockBlur.hide();
+        trayHost.stop();
+        taskbarManager.restore();
+    });
     macglass::WallpaperBlurService wallpaperBlur;
     macglass::WindowManager windowManager;
     macglass::ForegroundMonitor foregroundMonitor;
@@ -61,6 +72,7 @@ int main(int argc, char* argv[])
     // TrayHost 推迟到 QML 全部加载完毕、即将进入 app.exec() 时再启动，避免加载期阻塞导致 WM_COPYDATA 超时丢图标
     macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager, &trayHost, &foregroundMonitor);
     macglass::IslandController islandController(config.smtcScriptPath(), &windowManager, &trayHost);
+    macglass::WeatherService weatherService(config.userDataDir());
     macglass::NotificationListener notificationListener;
     QObject::connect(&notificationListener, &macglass::NotificationListener::notificationArrived,
                      &islandController, &macglass::IslandController::pushSystemNotification);
@@ -87,6 +99,7 @@ int main(int argc, char* argv[])
     engine.addImageProvider(QStringLiteral("trayicon"), new macglass::TrayIconProvider(&trayHost));
     engine.addImageProvider(QStringLiteral("lpicon"), new macglass::LaunchpadIconProvider(&launchpadStore));
     engine.addImageProvider(QStringLiteral("wallpaper"), new macglass::WallpaperImageProvider(&wallpaperBlur));
+    engine.addImageProvider(QStringLiteral("wxicon"), new macglass::WeatherIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("appConfig"), &config);
     engine.rootContext()->setContextProperty(QStringLiteral("perfMonitor"), &perfMonitor);
     engine.rootContext()->setContextProperty(QStringLiteral("settingsStore"), &settingsStore);
@@ -101,6 +114,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("foregroundMonitor"), &foregroundMonitor);
     engine.rootContext()->setContextProperty(QStringLiteral("dockController"), &dockController);
     engine.rootContext()->setContextProperty(QStringLiteral("islandController"), &islandController);
+    engine.rootContext()->setContextProperty(QStringLiteral("weatherService"), &weatherService);
     engine.rootContext()->setContextProperty(QStringLiteral("menuBarController"), &menuBarController);
     engine.rootContext()->setContextProperty(QStringLiteral("launchpadController"), &launchpadController);
 
@@ -108,7 +122,10 @@ int main(int argc, char* argv[])
         &engine,
         &QQmlApplicationEngine::objectCreationFailed,
         &app,
-        []() { QCoreApplication::exit(-1); },
+        [](const QUrl& url) {
+            qCritical() << "QQmlApplicationEngine objectCreationFailed:" << url;
+            QCoreApplication::exit(-1);
+        },
         Qt::QueuedConnection);
 
     if (options.moduleName == QLatin1String("menubar")) {
@@ -131,5 +148,7 @@ int main(int argc, char* argv[])
     // QML 窗口全部加载完毕后再启动 TrayHost，确保进入 app.exec() 事件循环后零延迟接收所有应用的托盘上报
     trayHost.start();
 
-    return app.exec();
+    const int exitCode = app.exec();
+    macglass::Logger::shutdown();
+    return exitCode;
 }

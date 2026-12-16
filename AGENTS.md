@@ -30,6 +30,9 @@ cmake --preset qt-mingw-release
 ### 链接与运行注意事项
 - **文件占用**：`MacGlass.exe` 运行期间无法覆盖链接（`ld.exe: cannot open output file MacGlass.exe: Permission denied`）。由于 MacGlass 会隐藏 Windows 原生任务栏，请由用户通过菜单正常退出 MacGlass（自动恢复任务栏），再执行重新链接，避免强制结束进程。
 - **QML 注册**：在 `src/qml/` 下新增 `.qml` 文件后，必须同步添加到 `src/CMakeLists.txt` 的 `qt_add_qml_module(MacGlass ... QML_FILES ...)` 中。
+- **QML 属性与启动验证**：
+  - `font.pixelSize` 必须为整数（严禁直接照搬 CSS 的 `12.5`、`10.5` 等小数，否则运行时会触发 `Invalid property assignment: int expected` 导致窗口加载失败并直接退出）；`Row`/`Column` 定位器子项不得绑定 `anchors.baseline` 等垂直锚点，需基线对齐时改用 `RowLayout` + `Layout.alignment: Qt.AlignBaseline`。
+  - 修改或新增 QML 后，链接完成应用临时隔离的 `APPDATA`（写入 `mac-glass-shell\workspace\state.json` 且 `"hideWindowsTaskbar": false`，不干扰系统任务栏）配合 `QT_FORCE_STDERR_LOGGING=1` 冒烟启动对应 `--module=...`，确认无 QML 加载错误后再交付。
 
 ## 打包发布（CPack）
 打包前先完成 Release 构建，再在 `build-qt/Release` 下调用 CPack（自动执行 `windeployqt` 收集 Qt6 运行时/QML/插件，并打包 `services/` 辅助文件）：

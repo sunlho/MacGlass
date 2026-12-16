@@ -4,6 +4,8 @@ qt_add_executable(MacGlass WIN32
     core/AppConfig.cpp
     core/LaunchOptions.h
     core/LaunchOptions.cpp
+    core/Logger.h
+    core/Logger.cpp
     core/PerfMonitor.h
     core/PerfMonitor.cpp
     core/SettingsStore.h
@@ -40,6 +42,8 @@ qt_add_executable(MacGlass WIN32
     modules/dock/DockController.cpp
     modules/island/IslandController.h
     modules/island/IslandController.cpp
+    modules/island/WeatherService.h
+    modules/island/WeatherService.cpp
     modules/launchpad/LaunchpadController.h
     modules/launchpad/LaunchpadController.cpp
     modules/launchpad/LaunchpadStore.h
@@ -68,6 +72,7 @@ qt_add_qml_module(MacGlass
         qml/components/GlassMenu.qml
         qml/components/GlassMenuItem.qml
         qml/components/GlassMenuSeparator.qml
+        qml/components/WeatherPanel.qml
 )
 
 target_include_directories(MacGlass PRIVATE
@@ -83,6 +88,7 @@ target_link_libraries(MacGlass PRIVATE
     Qt6::Sql
     Qt6::Svg
     nlohmann_json::nlohmann_json
+    spdlog::spdlog_header_only
     dwmapi
     shell32
     ole32

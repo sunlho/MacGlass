@@ -104,6 +104,13 @@ void SettingsStore::load()
             if (s.contains("autoStart") && s["autoStart"].is_boolean()) {
                 m_autoStart = s["autoStart"].get<bool>();
             }
+            if (s.contains("islandLastTab") && s["islandLastTab"].is_string()) {
+                const QString tab = QString::fromStdString(s["islandLastTab"].get<std::string>());
+                if (tab == QLatin1String("music") || tab == QLatin1String("timer")
+                    || tab == QLatin1String("weather") || tab == QLatin1String("shelf")) {
+                    m_islandLastTab = tab;
+                }
+            }
         }
 #ifdef _WIN32
         // 以注册表真实状态为准同步 autoStart
@@ -173,6 +180,7 @@ bool SettingsStore::save() const
     doc["settings"]["themeMode"] = m_themeMode.toStdString();
     doc["settings"]["glassStyle"] = m_glassStyle.toStdString();
     doc["settings"]["autoStart"] = m_autoStart;
+    doc["settings"]["islandLastTab"] = m_islandLastTab.toStdString();
 
     nlohmann::json pinned = nlohmann::json::array();
     for (const auto& app : m_pinnedApps) {
@@ -315,6 +323,20 @@ void SettingsStore::setAutoStart(bool enabled)
         runKey.remove(QStringLiteral("MacGlass"));
     }
 #endif
+    save();
+    emit settingsChanged();
+}
+
+void SettingsStore::setIslandLastTab(const QString& tab)
+{
+    if (tab != QLatin1String("music") && tab != QLatin1String("timer")
+        && tab != QLatin1String("weather") && tab != QLatin1String("shelf")) {
+        return;
+    }
+    if (m_islandLastTab == tab) {
+        return;
+    }
+    m_islandLastTab = tab;
     save();
     emit settingsChanged();
 }
