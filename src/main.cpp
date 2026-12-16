@@ -58,9 +58,8 @@ int main(int argc, char* argv[])
     macglass::ForegroundMonitor foregroundMonitor;
     foregroundMonitor.start();
     // 先初始化 DockController（完成 TaskbarManager 隐藏任务栏与 SHAppBarMessage 顶部 24 DIP 占位注册），
-    // 再启动 TrayHost 创建假 Shell_TrayWnd，确保启动阶段 SHAppBarMessage 100% 直达真正的 Explorer 任务栏
+    // TrayHost 推迟到 QML 全部加载完毕、即将进入 app.exec() 时再启动，避免加载期阻塞导致 WM_COPYDATA 超时丢图标
     macglass::DockController dockController(&settingsStore, &windowManager, &taskbarManager, &trayHost, &foregroundMonitor);
-    trayHost.start();
     macglass::IslandController islandController(config.smtcScriptPath(), &windowManager, &trayHost);
     macglass::NotificationListener notificationListener;
     QObject::connect(&notificationListener, &macglass::NotificationListener::notificationArrived,
@@ -128,6 +127,9 @@ int main(int argc, char* argv[])
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("LaunchpadWindow"));
         engine.loadFromModule(QStringLiteral("MacGlass"), QStringLiteral("SettingsWindow"));
     }
+
+    // QML 窗口全部加载完毕后再启动 TrayHost，确保进入 app.exec() 事件循环后零延迟接收所有应用的托盘上报
+    trayHost.start();
 
     return app.exec();
 }

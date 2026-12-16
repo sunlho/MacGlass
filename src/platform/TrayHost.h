@@ -90,6 +90,7 @@ private:
     bool m_running = false;
     bool m_interceptEnabled = true;
     bool m_flushPending = false;
+    int m_startupBroadcastStep = 0;
 
     QHash<QString, TrayIconInfo> m_icons;
     QSet<QString> m_modifyNudged;

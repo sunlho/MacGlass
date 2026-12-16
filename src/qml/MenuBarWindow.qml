@@ -462,10 +462,10 @@ Window {
                 }
             }
 
-            // 内存占用
-            BarTextButton {
+            // 内存占用（1:1 复刻原版 memorychip 内存条图标 + 百分比：>80% 橙、>90% 红）
+            BarPillButton {
                 id: btnMem
-                text: "内存 " + menuBarController.memoryPercent + "%"
+                width: memRow.implicitWidth + 14
                 active: mbRoot.memPopoverOpen
                 onClicked: {
                     var next = !mbRoot.memPopoverOpen
@@ -474,6 +474,86 @@ Window {
                         mbRoot.memPopoverX = mbRoot.anchorPopoverX(btnMem, 224)
                     }
                     mbRoot.memPopoverOpen = next
+                }
+
+                content: Row {
+                    id: memRow
+                    spacing: 4
+
+                    // 20×14 memorychip 图标
+                    Item {
+                        width: 20
+                        height: 14
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        readonly property int pct: Math.max(0, Math.min(100, menuBarController.memoryPercent))
+                        readonly property color fillColor: pct >= 90 ? "#ff453a"
+                                                          : (pct >= 80 ? "#ff9f0a" : mbRoot.barFg)
+
+                        // 上下两排共 8 根针脚
+                        Repeater {
+                            model: [4.5, 7.5, 10.5, 13.5]
+                            delegate: Item {
+                                required property real modelData
+                                Rectangle {
+                                    x: modelData
+                                    y: 0.6
+                                    width: 1.3
+                                    height: 2.1
+                                    radius: 0.4
+                                    color: mbRoot.barFg
+                                    opacity: 0.55
+                                    antialiasing: true
+                                }
+                                Rectangle {
+                                    x: modelData
+                                    y: 11.3
+                                    width: 1.3
+                                    height: 2.1
+                                    radius: 0.4
+                                    color: mbRoot.barFg
+                                    opacity: 0.55
+                                    antialiasing: true
+                                }
+                            }
+                        }
+
+                        // 芯片外框
+                        Rectangle {
+                            x: 1.1
+                            y: 3.1
+                            width: 17.8
+                            height: 7.8
+                            radius: 2
+                            color: "transparent"
+                            border.width: 1.2
+                            border.color: mbRoot.barFg
+                            opacity: 0.60
+                            antialiasing: true
+                        }
+
+                        // 按占用从左往右填充
+                        Rectangle {
+                            x: 3
+                            y: 5
+                            width: Math.max(1, (parent.pct / 100.0) * 14.0)
+                            height: 4
+                            radius: 1
+                            color: parent.fillColor
+                            antialiasing: true
+
+                            Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                            Behavior on color { ColorAnimation { duration: 180 } }
+                        }
+                    }
+
+                    Text {
+                        text: menuBarController.memoryPercent + "%"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        color: mbRoot.barFg
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                 }
             }
 
@@ -638,196 +718,143 @@ Window {
         }
     }
 
-    component MbMenuItem: MenuItem {
-        id: mmi
-        implicitWidth: 204
-        implicitHeight: visible ? 26 : 0
-        leftPadding: 10
-        rightPadding: 10
-        hoverEnabled: true
-
-        // 仅真实鼠标悬停时高亮蓝条（解决 Qt Menu currentIndex 粘滞导致蓝色选中一直残留的问题）
-        readonly property bool isHot: mmi.hovered && mmi.enabled
-
-        contentItem: Text {
-            text: mmi.text
-            font.pixelSize: 13
-            color: mmi.isHot
-                   ? "#FFFFFF"
-                   : (mmi.enabled
-                      ? (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(0, 0, 0, 0.86))
-                      : (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(0, 0, 0, 0.35)))
-            verticalAlignment: Text.AlignVCenter
-        }
-
-        background: Rectangle {
-            radius: 6
-            color: mmi.isHot ? "#0A64D8" : "transparent"
-        }
-    }
-
-    component MbSep: MenuSeparator {
-        padding: 4
-        contentItem: Rectangle {
-            implicitHeight: 1
-            color: mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.10)
-        }
-    }
-
-    component MbMenu: Menu {
-        id: mbMenuRoot
-        property real vibX: 0
-        property real vibY: 0
-        padding: 5
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-        onAboutToShow: {
-            currentIndex = -1
-            var pt = parent ? parent.mapToItem(mbRoot.contentItem, x, y) : Qt.point(x, y)
-            vibX = pt.x
-            vibY = pt.y
-        }
-        onClosed: currentIndex = -1
-        background: GlassSurface {
-            implicitWidth: 214
-            variant: "popover"
-            isDark: mbRoot.isDark
-            vibX: mbMenuRoot.vibX
-            vibY: mbMenuRoot.vibY
-            vibW: Screen.width
-            vibH: Screen.height
-            radius: 11
-        }
-    }
-
-    // ---- 下拉菜单集合 ----
-    MbMenu {
+    // ---- 下拉菜单集合（复用统一 GlassMenu / GlassMenuItem / GlassMenuSeparator） ----
+    GlassMenu {
         id: appleMenu
-        MbMenuItem {
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        GlassMenuItem {
             text: "关于本机"
             onTriggered: mbRoot.aboutOpen = true
         }
-        MbSep {}
-        MbMenuItem {
+        GlassMenuSeparator {}
+        GlassMenuItem {
             text: "MacGlass 设置…"
             onTriggered: settingsStore.openSettings("appearance")
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: "Windows 系统设置…"
             onTriggered: menuBarController.openSystemSettings()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: "任务管理器"
             onTriggered: menuBarController.openTaskManager()
         }
-        MbSep {}
-        MbMenuItem {
+        GlassMenuSeparator {}
+        GlassMenuItem {
             text: mbRoot.isDark ? "切换到浅色外观" : "切换到深色外观"
             onTriggered: dockController.toggleTheme()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: settingsStore.hideWindowsTaskbar ? "显示 Windows 任务栏" : "隐藏 Windows 任务栏"
             onTriggered: dockController.toggleHideTaskbar()
         }
-        MbSep {}
-        MbMenuItem {
+        GlassMenuSeparator {}
+        GlassMenuItem {
             text: "锁定屏幕"
             onTriggered: menuBarController.lockScreen()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: "睡眠"
             onTriggered: menuBarController.sleepSystem()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: "重新启动…"
             onTriggered: menuBarController.restartSystem()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: "关机…"
             onTriggered: menuBarController.shutdownSystem()
         }
-        MbSep {}
-        MbMenuItem {
-            text: "退出 MacGlass Qt6"
+        GlassMenuSeparator {}
+        GlassMenuItem {
+            text: "退出 MacGlass"
+            danger: true
             onTriggered: menuBarController.requestAppQuit()
         }
     }
 
-    MbMenu {
+    GlassMenu {
         id: appMenu
-        MbMenuItem {
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        GlassMenuItem {
             text: "关于 " + menuBarController.foregroundAppName
             enabled: false
         }
-        MbSep {}
-        MbMenuItem {
+        GlassMenuSeparator {}
+        GlassMenuItem {
             text: "最小化 " + menuBarController.foregroundAppName
             enabled: menuBarController.foregroundHwnd > 0
             onTriggered: menuBarController.minimizeForeground()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: "关闭窗口"
             enabled: menuBarController.foregroundHwnd > 0
             onTriggered: menuBarController.closeForeground()
         }
     }
 
-    MbMenu {
+    GlassMenu {
         id: fileMenu
-        MbMenuItem { text: "新建窗口"; onTriggered: menuBarController.sendEditShortcut("newWindow") }
-        MbMenuItem { text: "关闭标签页"; onTriggered: menuBarController.sendEditShortcut("closeTab") }
-        MbSep {}
-        MbMenuItem { text: "打开下载文件夹"; onTriggered: dockController.openDownloads() }
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        GlassMenuItem { text: "新建窗口"; onTriggered: menuBarController.sendEditShortcut("newWindow") }
+        GlassMenuItem { text: "关闭标签页"; onTriggered: menuBarController.sendEditShortcut("closeTab") }
+        GlassMenuSeparator {}
+        GlassMenuItem { text: "打开下载文件夹"; onTriggered: dockController.openDownloads() }
     }
 
-    MbMenu {
+    GlassMenu {
         id: editMenu
-        MbMenuItem { text: "撤销"; onTriggered: menuBarController.sendEditShortcut("undo") }
-        MbSep {}
-        MbMenuItem { text: "剪切"; onTriggered: menuBarController.sendEditShortcut("cut") }
-        MbMenuItem { text: "拷贝"; onTriggered: menuBarController.sendEditShortcut("copy") }
-        MbMenuItem { text: "粘贴"; onTriggered: menuBarController.sendEditShortcut("paste") }
-        MbMenuItem { text: "全选"; onTriggered: menuBarController.sendEditShortcut("selectAll") }
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        GlassMenuItem { text: "撤销"; onTriggered: menuBarController.sendEditShortcut("undo") }
+        GlassMenuSeparator {}
+        GlassMenuItem { text: "剪切"; onTriggered: menuBarController.sendEditShortcut("cut") }
+        GlassMenuItem { text: "拷贝"; onTriggered: menuBarController.sendEditShortcut("copy") }
+        GlassMenuItem { text: "粘贴"; onTriggered: menuBarController.sendEditShortcut("paste") }
+        GlassMenuItem { text: "全选"; onTriggered: menuBarController.sendEditShortcut("selectAll") }
     }
 
-    MbMenu {
+    GlassMenu {
         id: viewMenu
-        MbMenuItem {
-            text: mbRoot.isDark ? "切换浅色外观" : "切换深色外观"
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        GlassMenuItem {
+            text: mbRoot.isDark ? "切换到浅色外观" : "切换到深色外观"
             onTriggered: dockController.toggleTheme()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: settingsStore.glassStyle === "classic" ? "切换 Tahoe 液态玻璃" : "切换经典毛玻璃"
             onTriggered: dockController.toggleGlassStyle()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: settingsStore.dockAutoHide ? "关闭程序坞自动隐藏" : "开启程序坞自动隐藏"
             onTriggered: dockController.toggleAutoHide()
         }
     }
 
-    MbMenu {
+    GlassMenu {
         id: windowMenu
-        MbMenuItem {
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        GlassMenuItem {
             text: "最小化"
             enabled: menuBarController.foregroundHwnd > 0
             onTriggered: menuBarController.minimizeForeground()
         }
-        MbMenuItem {
+        GlassMenuItem {
             text: "缩放 / 还原"
             enabled: menuBarController.foregroundHwnd > 0
             onTriggered: menuBarController.toggleMaximizeForeground()
         }
-        MbSep {}
-        MbMenuItem {
+        GlassMenuSeparator {}
+        GlassMenuItem {
             text: "显示桌面"
             onTriggered: menuBarController.minimizeAllWindows()
         }
     }
 
-    MbMenu {
+    GlassMenu {
         id: helpMenu
-        MbMenuItem {
-            text: "关于 MacGlass Qt6"
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        GlassMenuItem {
+            text: "关于 MacGlass"
             onTriggered: mbRoot.aboutOpen = true
         }
     }

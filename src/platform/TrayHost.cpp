@@ -261,10 +261,13 @@ void TrayHost::start()
     if (m_interceptEnabled) {
         makeTopmost();
         m_topmostTimer.start();
-        // 启动立刻广播 TaskbarCreated，让微信 4.x / QQ / 飞书 / Clash 重新上报托盘图标和真实回调消息
-        broadcastTaskbarCreated();
-        m_rebroadcastTimer.start(2000);
+        // 推迟到 Qt 事件循环 app.exec() 真正跑起来后再发首次 TaskbarCreated（300ms），
+        // 避免在主线程阻塞加载 QML 时广播导致应用 Shell_NotifyIconW 同步发送 WM_COPYDATA 超时丢图标；
+        // 4000ms 后再补发一次，避开 Electron/Qt 应用 1~2s 的重复广播防抖窗口
+        m_startupBroadcastStep = 0;
+        m_rebroadcastTimer.start(300);
     } else {
+        m_startupBroadcastStep = 2;
         demoteFromTopmost();
     }
 #endif
@@ -283,10 +286,12 @@ void TrayHost::setInterceptEnabled(bool enabled)
     if (enabled) {
         makeTopmost();
         m_topmostTimer.start();
-        m_rebroadcastTimer.start(800);
+        m_startupBroadcastStep = 1;
+        m_rebroadcastTimer.start(400);
     } else {
         m_topmostTimer.stop();
         m_rebroadcastTimer.stop();
+        m_startupBroadcastStep = 2;
         demoteFromTopmost();
     }
 #endif
@@ -341,8 +346,15 @@ void TrayHost::demoteFromTopmost()
 void TrayHost::broadcastTaskbarCreated()
 {
 #ifdef _WIN32
-    if (!m_msgTaskbarCreated) {
+    if (!m_msgTaskbarCreated || !m_hwnd) {
         return;
+    }
+    // 广播前确保假 Shell_TrayWnd 处于 Z-Order 顶部，保证 FindWindowW(L"Shell_TrayWnd", nullptr) 命中我们而非真任务栏
+    if (m_interceptEnabled) {
+        makeTopmost();
+        if (FindWindowW(L"Shell_TrayWnd", nullptr) != static_cast<HWND>(m_hwnd)) {
+            makeTopmost();
+        }
     }
     m_lastBroadcastMs = QDateTime::currentMSecsSinceEpoch();
     PostMessageW(HWND_BROADCAST, m_msgTaskbarCreated, 0, 0);
@@ -397,6 +409,12 @@ void TrayHost::onRebroadcastTick()
     }
     makeTopmost();
     broadcastTaskbarCreated();
+    if (m_startupBroadcastStep == 0) {
+        m_startupBroadcastStep = 1;
+        m_rebroadcastTimer.start(4000);
+    } else {
+        m_startupBroadcastStep = 2;
+    }
 }
 
 void TrayHost::onHousekeepTick()
@@ -861,6 +879,11 @@ qintptr __stdcall TrayHost::wndProc(void* hwndPtr, unsigned int msg, quintptr wp
                         forwarded = true;
                     }
                 }
+            }
+            // 关键：Explorer 收到转发的 WM_COPYDATA（尤其是 NIM_DELETE / TaskbarCreated）后会立即把真 Shell_TrayWnd
+            // 提回 Z-Order 顶层；若不在此刻立即抢回置顶，应用紧接着发出的 NIM_ADD 会全部被真 Explorer 截胡导致图标丢失
+            if (g_trayHost->m_interceptEnabled && FindWindowW(L"Shell_TrayWnd", nullptr) != h) {
+                g_trayHost->makeTopmost();
             }
             if (kind == 1) {
                 return (ours || (forwarded && exRes != 0)) ? 1 : 0;

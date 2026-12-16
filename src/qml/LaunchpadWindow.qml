@@ -48,6 +48,7 @@ Window {
     // 右键菜单上下文
     property var ctxTarget: null
     property string ctxKind: "bg" // "app" | "folder" | "bg"
+    property double ctxMenuClosedAt: 0
 
     // 顶部 Toast 提示
     property string toastText: ""
@@ -285,9 +286,9 @@ Window {
             else edgeFlipTimer.stop()
         }
         if (dir !== 0) {
-            mergeHoverTimer.stop()
-            pendingMergeIdx = -1
-            mergeTargetIdx = -1
+            if (mergeHoverTimer.running) mergeHoverTimer.stop()
+            if (pendingMergeIdx !== -1) pendingMergeIdx = -1
+            if (mergeTargetIdx !== -1) mergeTargetIdx = -1
             return
         }
 
@@ -296,14 +297,14 @@ Window {
         var canMerge = dragEntry && !dragEntry.isFolder && hit.idx >= 0 && hit.idx !== itemDragIdx
         if (canMerge && hit.overCenter) {
             if (pendingMergeIdx !== hit.idx && mergeTargetIdx !== hit.idx) {
-                mergeTargetIdx = -1
+                if (mergeTargetIdx !== -1) mergeTargetIdx = -1
                 pendingMergeIdx = hit.idx
                 mergeHoverTimer.restart()
             }
         } else {
-            mergeHoverTimer.stop()
-            pendingMergeIdx = -1
-            mergeTargetIdx = -1
+            if (mergeHoverTimer.running) mergeHoverTimer.stop()
+            if (pendingMergeIdx !== -1) pendingMergeIdx = -1
+            if (mergeTargetIdx !== -1) mergeTargetIdx = -1
         }
     }
 
@@ -574,6 +575,8 @@ Window {
             Item {
                 id: veil
                 anchors.fill: parent
+                // 将 4 层全屏背景缓存为单张 GPU 纹理，拖动翻页/拖图标时消除每帧 4x 全屏 overdraw
+                layer.enabled: lpRoot.visible
                 opacity: lpRoot.stageOpen ? 1.0 : 0.0
                 Behavior on opacity {
                     NumberAnimation {
@@ -715,8 +718,15 @@ Window {
                     property double lastTime: 0
                     property real velocity: 0
                     property bool moved: false
+                    property bool suppressClick: false
 
                     onPressed: function(mouse) {
+                        if (ctxMenu.opened || (Date.now() - lpRoot.ctxMenuClosedAt < 250)) {
+                            suppressClick = true
+                            if (ctxMenu.opened) ctxMenu.close()
+                            return
+                        }
+                        suppressClick = false
                         if (mouse.button === Qt.RightButton) {
                             lpRoot.openContextMenu("bg", null, mouse.x, mouse.y)
                             return
@@ -730,7 +740,7 @@ Window {
                     }
 
                     onPositionChanged: function(mouse) {
-                        if (!(mouse.buttons & Qt.LeftButton) || lpRoot.folderVisible || lpRoot.itemDragging) return
+                        if (suppressClick || !(mouse.buttons & Qt.LeftButton) || lpRoot.folderVisible || lpRoot.itemDragging) return
                         var dx = mouse.x - pressX
                         if (!lpRoot.pageDragging && Math.abs(dx) > 6) {
                             lpRoot.pageDragging = true
@@ -748,6 +758,10 @@ Window {
 
                     onReleased: function(mouse) {
                         if (mouse.button !== Qt.LeftButton) return
+                        if (suppressClick) {
+                            suppressClick = false
+                            return
+                        }
                         if (lpRoot.pageDragging) {
                             var dx = mouse.x - pressX
                             lpRoot.pageDragging = false
@@ -1046,6 +1060,7 @@ Window {
 
                                                 SequentialAnimation on rotation {
                                                     running: lpRoot.editMode && !cardRoot.isMergeTarget
+                                                             && (pageIdx === lpRoot.currentPage || lpRoot.pageDragging)
                                                     loops: Animation.Infinite
                                                     onRunningChanged: if (!running) iconBox.rotation = 0
                                                     NumberAnimation {
@@ -1205,6 +1220,8 @@ Window {
                                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                                             property real downX: 0
                                             property real downY: 0
+                                            property real downRootX: 0
+                                            property real downRootY: 0
                                             property bool longPressFired: false
                                             property bool draggingPage: false
                                             property real lastPageX: 0
@@ -1222,6 +1239,8 @@ Window {
                                                 longPressFired = false
                                                 draggingPage = false
                                                 var gp0 = cardMouse.mapToItem(rootContainer, mouse.x, mouse.y)
+                                                downRootX = gp0.x
+                                                downRootY = gp0.y
                                                 lastPageX = gp0.x
                                                 lastPageT = Date.now()
                                                 pageVel = 0
@@ -1237,7 +1256,19 @@ Window {
                                                     lpRoot.handleItemDragMove(gp.x, gp.y)
                                                     return
                                                 }
-                                                var dist = Math.hypot(mouse.x - downX, mouse.y - downY)
+                                                // 已进入水平翻页拖动后，直接基于按下时的固定窗口坐标计算位移（避免 track 移动导致局部坐标震荡与死区丢帧）
+                                                if (draggingPage) {
+                                                    var dxNow = gp.x - downRootX
+                                                    var nowT = Date.now()
+                                                    pageVel = (gp.x - lastPageX) / Math.max(1, nowT - lastPageT)
+                                                    lastPageX = gp.x
+                                                    lastPageT = nowT
+                                                    var atEdgeNow = (lpRoot.currentPage === 0 && dxNow > 0)
+                                                                    || (lpRoot.currentPage === lpRoot.totalPages - 1 && dxNow < 0)
+                                                    lpRoot.pageDragOffset = atEdgeNow ? dxNow / 3.0 : dxNow
+                                                    return
+                                                }
+                                                var dist = Math.hypot(gp.x - downRootX, gp.y - downRootY)
                                                 if (dist <= 6) return
                                                 longPressTimer.stop()
 
@@ -1254,11 +1285,9 @@ Window {
                                                     lpRoot.handleItemDragMove(gp.x, gp.y)
                                                 } else {
                                                     // 非编辑模式水平拖动：平滑翻页
-                                                    if (!draggingPage) {
-                                                        draggingPage = true
-                                                        lpRoot.pageDragging = true
-                                                    }
-                                                    var dx = gp.x - cardMouse.mapToItem(rootContainer, downX, downY).x
+                                                    draggingPage = true
+                                                    lpRoot.pageDragging = true
+                                                    var dx = gp.x - downRootX
                                                     var now = Date.now()
                                                     pageVel = (gp.x - lastPageX) / Math.max(1, now - lastPageT)
                                                     lastPageX = gp.x
@@ -1278,7 +1307,7 @@ Window {
                                                     return
                                                 }
                                                 if (draggingPage) {
-                                                    var dx = gp.x - cardMouse.mapToItem(rootContainer, downX, downY).x
+                                                    var dx = gp.x - downRootX
                                                     draggingPage = false
                                                     lpRoot.pageDragging = false
                                                     if (dx < -viewport.width * 0.18 || pageVel < -0.5) lpRoot.goToPage(lpRoot.currentPage + 1)
@@ -1357,7 +1386,13 @@ Window {
 
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: lpRoot.closeFolder(false)
+                    onClicked: {
+                        if (ctxMenu.opened || (Date.now() - lpRoot.ctxMenuClosedAt < 250)) {
+                            if (ctxMenu.opened) ctxMenu.close()
+                            return
+                        }
+                        lpRoot.closeFolder(false)
+                    }
                 }
 
                 Column {
@@ -1690,11 +1725,16 @@ Window {
             // ---------- 统一 macOS 右键上下文菜单 ----------
             GlassMenu {
                 id: ctxMenu
-                minMenuWidth: 188
+                modal: true
+                dim: false
+                Overlay.modal: Item {}
+                onClosed: {
+                    lpRoot.ctxMenuClosedAt = Date.now()
+                    keyScope.forceActiveFocus()
+                }
 
                 GlassMenuItem {
                     visible: lpRoot.ctxKind === "app" || lpRoot.ctxKind === "folder"
-                    height: visible ? implicitHeight : 0
                     text: "打开"
                     onTriggered: {
                         if (lpRoot.ctxKind === "folder" && lpRoot.ctxTarget) {
@@ -1705,14 +1745,12 @@ Window {
                     }
                 }
 
-                MenuSeparator {
+                GlassMenuSeparator {
                     visible: lpRoot.ctxKind === "app"
-                    height: visible ? implicitHeight : 0
                 }
 
                 GlassMenuItem {
                     visible: lpRoot.ctxKind === "app"
-                    height: visible ? implicitHeight : 0
                     text: (lpRoot.ctxTarget && lpRoot.ctxTarget.isPinned) ? "✓ 在程序坞中保留" : "在程序坞中保留"
                     onTriggered: {
                         if (!lpRoot.ctxTarget) return
@@ -1726,7 +1764,6 @@ Window {
 
                 GlassMenuItem {
                     visible: lpRoot.ctxKind === "app" && lpRoot.ctxTarget && lpRoot.ctxTarget.canReveal
-                    height: visible ? implicitHeight : 0
                     text: "在资源管理器中显示"
                     onTriggered: {
                         if (!lpRoot.ctxTarget) return
@@ -1734,14 +1771,13 @@ Window {
                     }
                 }
 
-                MenuSeparator {
-                    visible: lpRoot.ctxKind === "app" || (lpRoot.ctxKind === "folder" && launchpadController.canEdit)
-                    height: visible ? implicitHeight : 0
+                GlassMenuSeparator {
+                    visible: (lpRoot.ctxKind === "app" || lpRoot.ctxKind === "folder")
+                             && launchpadController.canEdit && lpRoot.entries.length > 0
                 }
 
                 GlassMenuItem {
                     visible: launchpadController.canEdit && lpRoot.entries.length > 0
-                    height: visible ? implicitHeight : 0
                     text: lpRoot.editMode ? "完成编辑" : "编辑启动台"
                     onTriggered: {
                         if (lpRoot.editMode) lpRoot.exitEditMode()
@@ -1749,14 +1785,12 @@ Window {
                     }
                 }
 
-                MenuSeparator {
+                GlassMenuSeparator {
                     visible: lpRoot.ctxKind === "app"
-                    height: visible ? implicitHeight : 0
                 }
 
                 GlassMenuItem {
                     visible: lpRoot.ctxKind === "app"
-                    height: visible ? implicitHeight : 0
                     text: "从启动台移除"
                     danger: true
                     onTriggered: {
@@ -1767,9 +1801,12 @@ Window {
                     }
                 }
 
+                GlassMenuSeparator {
+                    visible: lpRoot.ctxKind === "bg" && launchpadController.canEdit && lpRoot.entries.length > 0
+                }
+
                 GlassMenuItem {
                     visible: lpRoot.ctxKind === "bg"
-                    height: visible ? implicitHeight : 0
                     text: "添加应用…"
                     onTriggered: launchpadController.pickAndAddApps(lpRoot)
                 }

@@ -634,7 +634,7 @@ Window {
     Timer {
         id: hitTestTimer
         interval: 25
-        running: root.visible && !root.isExiting
+        running: root.visible && !root.isExiting && !launchpadController.isOpen
         repeat: true
         onTriggered: {
             // 多显示器底边跟随：鼠标碰到任意一块屏底边 6px 时自动切换屏幕（全屏游戏锁定时不跟随，防止游戏被切回桌面）
@@ -1925,62 +1925,39 @@ Window {
         }
     }
 
-    // ---- Mac 风格右键菜单项组件（1:1 原版配色：深浅色文字 + 圆角蓝色高亮） ----
-    component DockMenuItem: MenuItem {
-        id: dmi
-        implicitWidth: 184
-        implicitHeight: visible ? 28 : 0
-        padding: 0
-        leftPadding: 10
-        rightPadding: 10
-
-        contentItem: Text {
-            text: dmi.text
-            font.pixelSize: 13
-            font.weight: Font.Normal
-            color: dmi.highlighted
-                   ? "#FFFFFF"
-                   : (root.isDark ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(0, 0, 0, 0.86))
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-
-        background: Rectangle {
-            radius: 6
-            color: dmi.highlighted ? "#0A64D8" : "transparent"
-        }
-    }
-
-    // ---- Mac 风格右键菜单（复用原版 Vibrancy 模糊壁纸面板） ----
-    Menu {
+    // ---- 统一 macOS 液态玻璃右键菜单（复用 GlassMenu / GlassMenuItem / GlassMenuSeparator） ----
+    GlassMenu {
         id: contextMenu
-        property real vibX: 0
-        property real vibY: 0
-        padding: 5
+        vibOriginX: root.x - root.screenX
+        vibOriginY: root.y - root.screenY
+        vibW: root.screenW
+        vibH: root.screenH
+
+        readonly property bool isLaunchpadItem: Boolean(root.ctxItem
+            && (root.ctxItem.target === "__launchpad__" || root.ctxItem.target === "__spotlight__"))
+        readonly property bool hasTopActions: Boolean(root.ctxItem
+            && (isLaunchpadItem
+                || root.ctxItem.kind === "pinned"
+                || root.ctxItem.kind === "running"
+                || root.ctxItem.kind === "minimized"
+                || root.ctxItem.kind === "downloads"
+                || root.ctxItem.kind === "trash"))
+
         onAboutToShow: {
-            currentIndex = -1
             root.layTarget = 0.0
             root.hoveredTooltip = ""
-            var pt = parent ? parent.mapToItem(root.contentItem, x, y) : Qt.point(x, y)
-            vibX = pt.x
-            vibY = (root.y - root.screenY) + pt.y
-        }
-        onClosed: currentIndex = -1
-
-        background: GlassSurface {
-            implicitWidth: 204
-            variant: "popover"
-            isDark: root.isDark
-            vibX: contextMenu.vibX
-            vibY: contextMenu.vibY
-            vibW: root.screenW
-            vibH: root.screenH
-            radius: 11
         }
 
-        DockMenuItem {
+        GlassMenuItem {
+            text: "打开启动台"
+            visible: contextMenu.isLaunchpadItem
+            onTriggered: launchpadController.toggle()
+        }
+
+        GlassMenuItem {
             text: root.ctxItem && root.ctxItem.hwnd > 0 ? "切换到窗口" : "打开"
-            visible: root.ctxItem && (root.ctxItem.kind === "pinned" || root.ctxItem.kind === "running" || root.ctxItem.kind === "minimized")
+            visible: Boolean(root.ctxItem && !contextMenu.isLaunchpadItem
+                     && (root.ctxItem.kind === "pinned" || root.ctxItem.kind === "running" || root.ctxItem.kind === "minimized"))
             onTriggered: {
                 if (root.ctxItem.kind === "pinned") {
                     dockController.activatePinned(root.ctxItem.id, root.ctxItem.target, root.ctxItem.hwnd)
@@ -1990,77 +1967,89 @@ Window {
             }
         }
 
-        DockMenuItem {
+        GlassMenuItem {
             text: "新建窗口"
-            visible: root.ctxItem && root.ctxItem.kind === "pinned" && !root.ctxItem.isVirtual
+            visible: Boolean(root.ctxItem && root.ctxItem.kind === "pinned" && !root.ctxItem.isVirtual)
             onTriggered: dockController.launchNewWindow(root.ctxItem.target)
         }
 
-        DockMenuItem {
-            text: "固定在程序坞中"
-            visible: root.ctxItem && root.ctxItem.kind === "running"
+        GlassMenuItem {
+            text: "在程序坞中保留"
+            visible: Boolean(root.ctxItem && root.ctxItem.kind === "running")
             onTriggered: dockController.pinRunningApp(root.ctxItem.name, root.ctxItem.processName, root.ctxItem.exePath)
         }
 
-        DockMenuItem {
+        GlassMenuItem {
             text: "从程序坞中移出"
-            visible: root.ctxItem && root.ctxItem.kind === "pinned"
+            visible: Boolean(root.ctxItem && root.ctxItem.kind === "pinned" && !contextMenu.isLaunchpadItem)
             onTriggered: dockController.unpinApp(root.ctxItem.id)
         }
 
-        DockMenuItem {
+        GlassMenuItem {
             text: "最小化窗口"
-            visible: root.ctxItem && root.ctxItem.hwnd > 0 && root.ctxItem.kind !== "minimized"
+            visible: Boolean(root.ctxItem && root.ctxItem.hwnd > 0 && root.ctxItem.kind !== "minimized")
             onTriggered: dockController.minimizeWindow(root.ctxItem.hwnd)
         }
 
-        DockMenuItem {
+        GlassMenuItem {
             text: "关闭窗口"
-            visible: root.ctxItem && root.ctxItem.hwnd > 0
+            visible: Boolean(root.ctxItem && root.ctxItem.hwnd > 0)
             onTriggered: dockController.closeWindow(root.ctxItem.hwnd)
         }
 
-        DockMenuItem {
+        GlassMenuItem {
+            text: "打开下载文件夹"
+            visible: Boolean(root.ctxItem && root.ctxItem.kind === "downloads")
+            onTriggered: dockController.openDownloads()
+        }
+
+        GlassMenuItem {
+            text: "打开废纸篓"
+            visible: Boolean(root.ctxItem && root.ctxItem.kind === "trash")
+            onTriggered: dockController.openRecycleBin()
+        }
+
+        GlassMenuItem {
             text: "清空废纸篓"
-            visible: root.ctxItem && root.ctxItem.kind === "trash" && dockController.recycleCount > 0
+            danger: true
+            visible: Boolean(root.ctxItem && root.ctxItem.kind === "trash" && dockController.recycleCount > 0)
             onTriggered: dockController.emptyRecycleBin()
         }
 
-        MenuSeparator {
-            padding: 4
-            contentItem: Rectangle {
-                implicitHeight: 1
-                color: root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.10)
-            }
+        GlassMenuSeparator {
+            visible: contextMenu.hasTopActions
         }
 
-        DockMenuItem {
+        GlassMenuItem {
             text: "程序坞设置…"
             onTriggered: settingsStore.openSettings("dock")
         }
 
-        DockMenuItem {
-            text: settingsStore.dockAutoHide ? "关闭自动隐藏" : "开启自动隐藏"
+        GlassMenuItem {
+            text: settingsStore.dockAutoHide ? "关闭程序坞自动隐藏" : "开启程序坞自动隐藏"
             onTriggered: dockController.toggleAutoHide()
         }
 
-        DockMenuItem {
-            text: settingsStore.hideWindowsTaskbar ? "显示系统任务栏" : "隐藏系统任务栏"
+        GlassMenuItem {
+            text: settingsStore.hideWindowsTaskbar ? "显示 Windows 任务栏" : "隐藏 Windows 任务栏"
             onTriggered: dockController.toggleHideTaskbar()
         }
 
-        DockMenuItem {
+        GlassMenuItem {
             text: root.isDark ? "切换到浅色外观" : "切换到深色外观"
             onTriggered: dockController.toggleTheme()
         }
 
-        DockMenuItem {
+        GlassMenuItem {
             text: "恢复默认固定应用"
             onTriggered: dockController.resetDefaultPinnedApps()
         }
 
-        DockMenuItem {
-            text: "退出 MacGlass Qt6"
+        GlassMenuSeparator {}
+
+        GlassMenuItem {
+            text: "退出 MacGlass"
+            danger: true
             onTriggered: root.requestAnimatedQuit()
         }
     }
