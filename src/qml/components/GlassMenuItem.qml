@@ -5,7 +5,7 @@ import QtQuick.Controls
 MenuItem {
     id: item
 
-    property bool isDark: settingsStore.themeMode !== "light"
+    property bool isDark: settingsStore.effectiveDark
     property string shortcutText: ""
     property bool danger: false
 

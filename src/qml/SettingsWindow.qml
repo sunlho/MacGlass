@@ -6,7 +6,7 @@ import "components"
 Window {
     id: win
 
-    readonly property bool isDark: settingsStore.themeMode !== "light"
+    readonly property bool isDark: settingsStore.effectiveDark
     readonly property bool isTahoe: settingsStore.glassStyle !== "classic"
     // 1:1 复刻原版 renderer/settings.html 实底圆角窗口（零 DWM 毛玻璃卡顿，Win10/Win11 圆角完全一致）
     readonly property real windowRadius: 14
@@ -41,6 +41,61 @@ Window {
         function onOpenSettingsRequested(page) {
             win.openPage(page)
         }
+    }
+
+    function trayFallbackLabel(key) {
+        if (key === "ravcpl64") return "Realtek 高清晰音频管理器"
+        if (key === "explorer:volume") return "扬声器"
+        if (key === "explorer:network") return "网络 Internet 访问"
+        if (key === "taskmgr") return "任务管理器"
+        if (key === "explorer:battery") return "电源"
+        if (key === "explorer:bluetooth") return "蓝牙"
+        return key
+    }
+
+    function buildTrayManageItems(allIcons, hiddenList) {
+        var hiddenSet = {}
+        var list = hiddenList || []
+        for (var i = 0; i < list.length; ++i) {
+            hiddenSet[String(list[i]).toLowerCase()] = true
+        }
+        var seen = {}
+        var out = []
+        var icons = allIcons || []
+        for (var j = 0; j < icons.length; ++j) {
+            var ic = icons[j]
+            var k = String(ic.filterKey || "").toLowerCase()
+            if (!k || seen[k]) continue
+            seen[k] = true
+            out.push({
+                filterKey: k,
+                displayName: ic.displayName || trayFallbackLabel(k),
+                subtitle: ic.subtitle || ic.processName || k,
+                iconUrl: ic.iconUrl || "",
+                shown: !hiddenSet[k],
+                online: true
+            })
+        }
+        var builtInSet = {
+            "ravcpl64": true,
+            "explorer:volume": true,
+            "explorer:network": true,
+            "taskmgr": true
+        }
+        for (var m = 0; m < list.length; ++m) {
+            var ek = String(list[m]).toLowerCase()
+            if (!ek || seen[ek] || builtInSet[ek]) continue
+            seen[ek] = true
+            out.push({
+                filterKey: ek,
+                displayName: trayFallbackLabel(ek),
+                subtitle: "当前未运行 · " + ek,
+                iconUrl: "",
+                shown: !hiddenSet[ek],
+                online: false
+            })
+        }
+        return out
     }
 
     // ---- 复用内置 macOS 风格开关 ----
@@ -299,27 +354,194 @@ Window {
     }
 
     // ---- 主窗口液态玻璃容器 ----
+    component AppearThumbOption: Item {
+        id: opt
+        property string mode: "auto"
+        property string label: ""
+        property bool selected: false
+        signal clicked()
+        onModeChanged: thumbCanvas.requestPaint()
+
+        Layout.preferredWidth: 78
+        implicitWidth: 78
+        implicitHeight: 74
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 2
+
+            Rectangle {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: 78
+                Layout.preferredHeight: 56
+                radius: 11
+                color: "transparent"
+                border.width: 3
+                border.color: opt.selected
+                              ? (win.isDark ? "#0A6BD6" : "#007AFF")
+                              : (optMa.containsMouse
+                                 ? (win.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10))
+                                 : "transparent")
+
+                Behavior on border.color {
+                    ColorAnimation { duration: 150 }
+                }
+
+                Canvas {
+                    id: thumbCanvas
+                    anchors.centerIn: parent
+                    width: 68
+                    height: 46
+                    antialiasing: true
+
+                    function roundRectPath(ctx, x, y, w, h, r) {
+                        ctx.beginPath()
+                        ctx.moveTo(x + r, y)
+                        ctx.arcTo(x + w, y, x + w, y + h, r)
+                        ctx.arcTo(x + w, y + h, x, y + h, r)
+                        ctx.arcTo(x, y + h, x, y, r)
+                        ctx.arcTo(x, y, x + w, y, r)
+                        ctx.closePath()
+                    }
+
+                    function makeGrad160(ctx, x, y, w, h, c1, c2) {
+                        var g = ctx.createLinearGradient(x + w * 0.2, y, x + w * 0.8, y + h)
+                        g.addColorStop(0, c1)
+                        g.addColorStop(1, c2)
+                        return g
+                    }
+
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.reset()
+                        var w = 68
+                        var h = 46
+
+                        // 外层圆角裁切（7px）
+                        ctx.save()
+                        roundRectPath(ctx, 0, 0, w, h, 7)
+                        ctx.clip()
+
+                        // 壁纸底色（1:1 原版 renderer/settings.html）
+                        if (opt.mode === "auto") {
+                            ctx.fillStyle = makeGrad160(ctx, 0, 0, 34, h, "#c9d8f5", "#e9c9e4")
+                            ctx.fillRect(0, 0, 34, h)
+                            ctx.fillStyle = makeGrad160(ctx, 34, 0, 34, h, "#1f2a4a", "#3a2346")
+                            ctx.fillRect(34, 0, 34, h)
+                        } else if (opt.mode === "light") {
+                            ctx.fillStyle = makeGrad160(ctx, 0, 0, w, h, "#c9d8f5", "#e9c9e4")
+                            ctx.fillRect(0, 0, w, h)
+                        } else {
+                            ctx.fillStyle = makeGrad160(ctx, 0, 0, w, h, "#1f2a4a", "#3a2346")
+                            ctx.fillRect(0, 0, w, h)
+                        }
+
+                        // 顶部菜单栏（h=6）
+                        if (opt.mode === "auto") {
+                            ctx.fillStyle = "rgba(255, 255, 255, 0.70)"
+                            ctx.fillRect(0, 0, 34, 6)
+                            ctx.fillStyle = "rgba(30, 30, 34, 0.70)"
+                            ctx.fillRect(34, 0, 34, 6)
+                        } else if (opt.mode === "light") {
+                            ctx.fillStyle = "rgba(255, 255, 255, 0.70)"
+                            ctx.fillRect(0, 0, w, 6)
+                        } else {
+                            ctx.fillStyle = "rgba(30, 30, 34, 0.70)"
+                            ctx.fillRect(0, 0, w, 6)
+                        }
+
+                        // 迷你窗口卡片（10, 12, 34x26, r=4）
+                        ctx.save()
+                        roundRectPath(ctx, 10, 12, 34, 26, 4)
+                        ctx.clip()
+                        if (opt.mode === "auto") {
+                            ctx.fillStyle = "#ffffff"
+                            ctx.fillRect(10, 12, 17, 26)
+                            ctx.fillStyle = "#2c2c30"
+                            ctx.fillRect(27, 12, 17, 26)
+                        } else if (opt.mode === "light") {
+                            ctx.fillStyle = "#ffffff"
+                            ctx.fillRect(10, 12, 34, 26)
+                        } else {
+                            ctx.fillStyle = "#2c2c30"
+                            ctx.fillRect(10, 12, 34, 26)
+                        }
+                        // 卡片左上角蓝色强调条（14, 16, 12x3, r=1.5）
+                        ctx.fillStyle = "#0a84ff"
+                        roundRectPath(ctx, 14, 16, 12, 3, 1.5)
+                        ctx.fill()
+                        ctx.restore()
+
+                        // 底部 Dock（22, 38, 24x5, r=2）
+                        ctx.save()
+                        roundRectPath(ctx, 22, 38, 24, 5, 2)
+                        ctx.clip()
+                        if (opt.mode === "auto") {
+                            ctx.fillStyle = "rgba(255, 255, 255, 0.75)"
+                            ctx.fillRect(22, 38, 12, 5)
+                            ctx.fillStyle = "rgba(40, 40, 44, 0.75)"
+                            ctx.fillRect(34, 38, 12, 5)
+                        } else if (opt.mode === "light") {
+                            ctx.fillStyle = "rgba(255, 255, 255, 0.75)"
+                            ctx.fillRect(22, 38, 24, 5)
+                        } else {
+                            ctx.fillStyle = "rgba(40, 40, 44, 0.75)"
+                            ctx.fillRect(22, 38, 24, 5)
+                        }
+                        ctx.restore()
+
+                        ctx.restore()
+
+                        // 缩略图细边框
+                        roundRectPath(ctx, 0.5, 0.5, w - 1, h - 1, 6.5)
+                        ctx.strokeStyle = "rgba(0, 0, 0, 0.25)"
+                        ctx.lineWidth = 1
+                        ctx.stroke()
+                    }
+                }
+            }
+
+            Text {
+                Layout.alignment: Qt.AlignHCenter
+                text: opt.label
+                font.family: "Microsoft YaHei UI"
+                font.pixelSize: 11
+                font.weight: opt.selected ? Font.DemiBold : Font.Normal
+                color: opt.selected
+                       ? (win.isDark ? Qt.rgba(1, 1, 1, 0.88) : Qt.rgba(0, 0, 0, 0.85))
+                       : (win.isDark ? Qt.rgba(1, 1, 1, 0.55) : Qt.rgba(0, 0, 0, 0.50))
+            }
+        }
+
+        MouseArea {
+            id: optMa
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: opt.clicked()
+        }
+    }
+
     Item {
         id: frameRoot
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: win.hide()
 
-        // 1:1 复刻原版 renderer/settings.html 主窗口底色与描边
+        // 1:1 复刻原版 renderer/settings.html 主窗口底色（外圈 1px 内描边盖在最上层避免与侧栏产生 1px 阶梯）
         Rectangle {
             anchors.fill: parent
             radius: win.windowRadius
             color: win.isDark ? "#1E1E20" : "#F5F5F7"
-            border.width: 1
-            border.color: win.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.16)
             antialiasing: true
         }
 
-        // 顶部可拖动标题栏区域
+        // 顶部可拖动标题栏区域（左侧留出红黄绿交通灯点击区）
         Item {
             id: titleDragBar
             anchors.top: parent.top
             anchors.left: parent.left
+            anchors.leftMargin: 76
             anchors.right: parent.right
             height: 46
             z: 2
@@ -332,6 +554,7 @@ Window {
 
         RowLayout {
             anchors.fill: parent
+            anchors.margins: 1
             spacing: 0
 
             // ---- 左侧栏（1:1 复刻原版 --sb-bg） ----
@@ -339,14 +562,14 @@ Window {
                 Layout.preferredWidth: 206
                 Layout.fillHeight: true
                 color: win.isDark ? "#2A2A2D" : "#E8E8EC"
-                radius: win.windowRadius
+                radius: win.windowRadius - 1
 
                 // 补齐右侧两个直角，只保留左侧上下大圆角
                 Rectangle {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    width: win.windowRadius
+                    width: win.windowRadius - 1
                     color: parent.color
                 }
 
@@ -509,104 +732,62 @@ Window {
 
                             GlassCard {
                                 Layout.fillWidth: true
-                                implicitHeight: appearanceCol.implicitHeight + 28
+                                implicitHeight: appearanceRow.implicitHeight + 24
 
-                                ColumnLayout {
-                                    id: appearanceCol
+                                RowLayout {
+                                    id: appearanceRow
                                     anchors.fill: parent
-                                    anchors.margins: 14
-                                    spacing: 12
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 16
+                                    anchors.topMargin: 12
+                                    anchors.bottomMargin: 12
+                                    spacing: 16
 
-                                    Text {
-                                        text: "外观主题"
-                                        font.family: "Microsoft YaHei UI"
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
-                                        color: win.isDark ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.90)
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 2
+
+                                        Text {
+                                            text: "外观"
+                                            font.family: "Microsoft YaHei UI"
+                                            font.pixelSize: 13
+                                            font.weight: Font.Medium
+                                            color: win.isDark ? Qt.rgba(1, 1, 1, 0.94) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.92)
+                                        }
+                                        Text {
+                                            text: settingsStore.themeMode === "auto"
+                                                  ? ("跟随 Windows 主题（当前：" + (win.isDark ? "深色" : "浅色") + "）")
+                                                  : "切换浅色、深色或跟随系统自动调整"
+                                            font.family: "Microsoft YaHei UI"
+                                            font.pixelSize: 11
+                                            color: win.isDark ? Qt.rgba(1, 1, 1, 0.56) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.56)
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
                                     }
 
                                     RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 12
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 4
 
-                                        GlassCard {
-                                            Layout.fillWidth: true
-                                            implicitHeight: 92
-                                            interactive: true
-                                            active: settingsStore.themeMode !== "light"
-                                            hovered: darkOptMa.containsMouse
-
-                                            ColumnLayout {
-                                                anchors.centerIn: parent
-                                                spacing: 8
-                                                Rectangle {
-                                                    Layout.alignment: Qt.AlignHCenter
-                                                    width: 76; height: 42; radius: 8
-                                                    color: "#1C1C22"
-                                                    border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.22)
-                                                    Rectangle {
-                                                        anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter
-                                                        anchors.bottomMargin: 5
-                                                        width: 44; height: 8; radius: 4
-                                                        color: Qt.rgba(1, 1, 1, 0.22)
-                                                    }
-                                                }
-                                                Text {
-                                                    Layout.alignment: Qt.AlignHCenter
-                                                    text: "深色外观"
-                                                    font.family: "Microsoft YaHei UI"
-                                                    font.pixelSize: 12
-                                                    font.weight: Font.Medium
-                                                    color: win.isDark ? "#FFFFFF" : "#0F172A"
-                                                }
-                                            }
-                                            MouseArea {
-                                                id: darkOptMa
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: settingsStore.themeMode = "dark"
-                                            }
+                                        AppearThumbOption {
+                                            mode: "auto"
+                                            label: "自动"
+                                            selected: settingsStore.themeMode === "auto"
+                                            onClicked: settingsStore.themeMode = "auto"
                                         }
-
-                                        GlassCard {
-                                            Layout.fillWidth: true
-                                            implicitHeight: 92
-                                            interactive: true
-                                            active: settingsStore.themeMode === "light"
-                                            hovered: lightOptMa.containsMouse
-
-                                            ColumnLayout {
-                                                anchors.centerIn: parent
-                                                spacing: 8
-                                                Rectangle {
-                                                    Layout.alignment: Qt.AlignHCenter
-                                                    width: 76; height: 42; radius: 8
-                                                    color: "#EEF2F8"
-                                                    border.width: 1; border.color: Qt.rgba(0, 0, 0, 0.14)
-                                                    Rectangle {
-                                                        anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter
-                                                        anchors.bottomMargin: 5
-                                                        width: 44; height: 8; radius: 4
-                                                        color: Qt.rgba(0, 0, 0, 0.14)
-                                                    }
-                                                }
-                                                Text {
-                                                    Layout.alignment: Qt.AlignHCenter
-                                                    text: "浅色外观"
-                                                    font.family: "Microsoft YaHei UI"
-                                                    font.pixelSize: 12
-                                                    font.weight: Font.Medium
-                                                    color: win.isDark ? "#FFFFFF" : "#0F172A"
-                                                }
-                                            }
-                                            MouseArea {
-                                                id: lightOptMa
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: settingsStore.themeMode = "light"
-                                            }
+                                        AppearThumbOption {
+                                            mode: "light"
+                                            label: "浅色"
+                                            selected: settingsStore.themeMode === "light"
+                                            onClicked: settingsStore.themeMode = "light"
+                                        }
+                                        AppearThumbOption {
+                                            mode: "dark"
+                                            label: "深色"
+                                            selected: settingsStore.themeMode !== "light" && settingsStore.themeMode !== "auto"
+                                            onClicked: settingsStore.themeMode = "dark"
                                         }
                                     }
                                 }
@@ -735,6 +916,131 @@ Window {
                                     }
                                 }
                             }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 4
+                                spacing: 2
+                                Text {
+                                    text: "系统托盘图标"
+                                    font.family: "Microsoft YaHei UI"
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    color: win.isDark ? Qt.rgba(1, 1, 1, 0.90) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.90)
+                                }
+                                Text {
+                                    text: "开启后在顶部菜单栏右侧显示，关闭则隐藏（不影响后台运行与程序坞唤醒）"
+                                    font.family: "Microsoft YaHei UI"
+                                    font.pixelSize: 11
+                                    color: win.isDark ? Qt.rgba(1, 1, 1, 0.56) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.56)
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            GlassCard {
+                                Layout.fillWidth: true
+                                implicitHeight: trayFilterCol.implicitHeight
+
+                                ColumnLayout {
+                                    id: trayFilterCol
+                                    anchors.fill: parent
+                                    spacing: 0
+
+                                    Repeater {
+                                        model: win.buildTrayManageItems(trayHost.allIcons, settingsStore.hiddenTrayApps)
+                                        delegate: ColumnLayout {
+                                            required property var modelData
+                                            required property int index
+                                            Layout.fillWidth: true
+                                            spacing: 0
+
+                                            RowDivider { visible: index > 0 }
+
+                                            Item {
+                                                Layout.fillWidth: true
+                                                implicitHeight: 52
+
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 14
+                                                    anchors.rightMargin: 14
+                                                    spacing: 12
+
+                                                    Rectangle {
+                                                        Layout.preferredWidth: 24
+                                                        Layout.preferredHeight: 24
+                                                        radius: 6
+                                                        color: win.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.06)
+                                                        Layout.alignment: Qt.AlignVCenter
+
+                                                        Image {
+                                                            anchors.centerIn: parent
+                                                            width: 16
+                                                            height: 16
+                                                            sourceSize.width: 32
+                                                            sourceSize.height: 32
+                                                            fillMode: Image.PreserveAspectFit
+                                                            smooth: true
+                                                            visible: modelData.iconUrl.length > 0
+                                                            source: modelData.iconUrl
+                                                        }
+
+                                                        Text {
+                                                            anchors.centerIn: parent
+                                                            visible: modelData.iconUrl.length === 0
+                                                            text: "•"
+                                                            font.family: "Microsoft YaHei UI"
+                                                            font.pixelSize: 14
+                                                            color: win.isDark ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.45)
+                                                        }
+                                                    }
+
+                                                    ColumnLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 2
+                                                        opacity: modelData.online ? 1.0 : 0.65
+
+                                                        Text {
+                                                            text: modelData.displayName
+                                                            font.family: "Microsoft YaHei UI"
+                                                            font.pixelSize: 13
+                                                            font.weight: Font.Medium
+                                                            elide: Text.ElideRight
+                                                            Layout.fillWidth: true
+                                                            color: win.isDark ? Qt.rgba(1, 1, 1, 0.94) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.92)
+                                                        }
+                                                        Text {
+                                                            text: modelData.subtitle
+                                                            font.family: "Microsoft YaHei UI"
+                                                            font.pixelSize: 11
+                                                            elide: Text.ElideRight
+                                                            Layout.fillWidth: true
+                                                            color: win.isDark ? Qt.rgba(1, 1, 1, 0.56) : Qt.rgba(15 / 255, 23 / 255, 42 / 255, 0.56)
+                                                        }
+                                                    }
+
+                                                    MacSwitch {
+                                                        checked: modelData.shown
+                                                        onToggled: function(v) {
+                                                            settingsStore.setTrayAppHidden(modelData.filterKey, !v)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Item { Layout.fillWidth: true }
+                                GlassButton {
+                                    text: "恢复默认隐藏"
+                                    onClicked: settingsStore.resetDefaultHiddenTrayApps()
+                                }
+                            }
                         }
 
                         // ==================== 4. 通用与启动 ====================
@@ -757,6 +1063,13 @@ Window {
                                         subtitle: "写入当前用户启动项（HKCU\\...\\Run），卸载时自动清理"
                                         checked: settingsStore.autoStart
                                         onToggled: function(v) { settingsStore.autoStart = v }
+                                    }
+                                    RowDivider {}
+                                    ToggleRow {
+                                        title: "单击壁纸以显示桌面"
+                                        subtitle: "点击桌面空白处将窗口推向屏幕边缘，再点一次或切回应用时恢复"
+                                        checked: settingsStore.clickWallpaperReveal
+                                        onToggled: function(v) { settingsStore.clickWallpaperReveal = v }
                                     }
                                 }
                             }
@@ -874,6 +1187,17 @@ Window {
                     }
                 }
             }
+        }
+
+        // 窗口边缘 1px 内描边，盖在侧边栏与内容区之上（1:1 复刻原版 .st-window::after）
+        Rectangle {
+            anchors.fill: parent
+            radius: win.windowRadius
+            color: "transparent"
+            border.width: 1
+            border.color: win.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.16)
+            antialiasing: true
+            z: 60
         }
     }
 }

@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QVector>
 
@@ -26,10 +27,13 @@ class SettingsStore : public QObject {
     Q_PROPERTY(bool maximizeCoversMenubar READ maximizeCoversMenubar WRITE setMaximizeCoversMenubar NOTIFY settingsChanged)
     Q_PROPERTY(bool hideWindowsTaskbar READ hideWindowsTaskbar WRITE setHideWindowsTaskbar NOTIFY settingsChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY settingsChanged)
+    Q_PROPERTY(bool effectiveDark READ effectiveDark NOTIFY effectiveDarkChanged)
     Q_PROPERTY(QString glassStyle READ glassStyle WRITE setGlassStyle NOTIFY settingsChanged)
     Q_PROPERTY(bool autoStart READ autoStart WRITE setAutoStart NOTIFY settingsChanged)
+    Q_PROPERTY(bool clickWallpaperReveal READ clickWallpaperReveal WRITE setClickWallpaperReveal NOTIFY settingsChanged)
     Q_PROPERTY(bool doNotDisturb READ doNotDisturb WRITE setDoNotDisturb NOTIFY settingsChanged)
     Q_PROPERTY(QString islandLastTab READ islandLastTab WRITE setIslandLastTab NOTIFY settingsChanged)
+    Q_PROPERTY(QStringList hiddenTrayApps READ hiddenTrayApps NOTIFY hiddenTrayAppsChanged)
     Q_PROPERTY(QString configDir READ configDir CONSTANT)
 
 public:
@@ -47,8 +51,10 @@ public:
     bool maximizeCoversMenubar() const { return m_maximizeCoversMenubar; }
     bool hideWindowsTaskbar() const { return m_hideWindowsTaskbar; }
     QString themeMode() const { return m_themeMode; }
+    bool effectiveDark() const;
     QString glassStyle() const { return m_glassStyle; }
     bool autoStart() const { return m_autoStart; }
+    bool clickWallpaperReveal() const { return m_clickWallpaperReveal; }
     bool doNotDisturb() const { return m_doNotDisturb; }
     QString islandLastTab() const { return m_islandLastTab; }
     QString configDir() const { return m_userDataDir; }
@@ -64,11 +70,17 @@ public:
     void setThemeMode(const QString& mode);
     void setGlassStyle(const QString& style);
     void setAutoStart(bool enabled);
+    void setClickWallpaperReveal(bool enabled);
     void setDoNotDisturb(bool enabled);
     void setIslandLastTab(const QString& tab);
 
     Q_INVOKABLE void openSettings(const QString& page = QString());
     Q_INVOKABLE void openConfigDir() const;
+
+    QStringList hiddenTrayApps() const { return m_hiddenTrayApps; }
+    Q_INVOKABLE bool isTrayAppHidden(const QString& key) const;
+    Q_INVOKABLE void setTrayAppHidden(const QString& key, bool hidden);
+    Q_INVOKABLE void resetDefaultHiddenTrayApps();
 
     const QVector<PinnedAppItem>& pinnedApps() const { return m_pinnedApps; }
     bool isPinned(const QString& processName, const QString& exePath) const;
@@ -79,11 +91,14 @@ public:
 
 signals:
     void settingsChanged();
+    void effectiveDarkChanged();
     void pinnedAppsChanged();
+    void hiddenTrayAppsChanged();
     void openSettingsRequested(const QString& page);
 
 private:
     static QVector<PinnedAppItem> defaultPinnedApps();
+    static QStringList defaultHiddenTrayApps();
     QString stateFilePath() const;
 
     QString m_userDataDir;
@@ -96,11 +111,15 @@ private:
     bool m_maximizeCoversMenubar = false;
     bool m_hideWindowsTaskbar = true;
     QString m_themeMode = QStringLiteral("dark");
+    bool m_systemDark = true;
     QString m_glassStyle = QStringLiteral("tahoe");
     bool m_autoStart = false;
+    bool m_clickWallpaperReveal = true;
     bool m_doNotDisturb = false;
     QString m_islandLastTab = QStringLiteral("music");
     QVector<PinnedAppItem> m_pinnedApps;
+    QStringList m_hiddenTrayApps;
+    bool m_trayFilterInitialized = false;
 };
 
 } // namespace macglass

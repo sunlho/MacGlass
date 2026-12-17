@@ -7,7 +7,7 @@ Window {
     id: mbRoot
 
     readonly property int barHeight: 24
-    readonly property bool isDark: settingsStore.themeMode !== "light"
+    readonly property bool isDark: settingsStore.effectiveDark
     // 配合顶部 24 DIP AppBar 占位：普通最大化窗口紧贴菜单栏下方（菜单栏常驻并切换实底），仅真全屏（F11/视频/游戏）自动向上收起
     readonly property bool coverMode: settingsStore.fullscreenAutoHide && menuBarController.trueFullscreen
     readonly property bool edgeLocked: menuBarController.gameFullscreen

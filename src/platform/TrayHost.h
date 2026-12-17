@@ -8,6 +8,7 @@
 #include <QRect>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 
@@ -36,6 +37,7 @@ struct TrayIconInfo {
 class TrayHost : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList icons READ icons NOTIFY iconsChanged)
+    Q_PROPERTY(QVariantList allIcons READ allIcons NOTIFY iconsChanged)
 
 public:
     explicit TrayHost(QObject* parent = nullptr);
@@ -47,6 +49,8 @@ public:
     void setInterceptEnabled(bool enabled);
 
     QVariantList icons() const { return m_qmlIcons; }
+    QVariantList allIcons() const { return m_allQmlIcons; }
+    void setHiddenTrayKeys(const QStringList& keys);
 
     // 供菜单栏托盘条点击：button = "left" | "right" | "double"，x/y 为物理像素坐标
     Q_INVOKABLE void clickIcon(const QString& id, const QString& button, int physX, int physY, bool wake = false);
@@ -96,7 +100,9 @@ private:
     QSet<QString> m_modifyNudged;
     mutable QMutex m_imgMutex;
     QHash<QString, QImage> m_iconImages;
+    QSet<QString> m_hiddenTrayKeys;
     QVariantList m_qmlIcons;
+    QVariantList m_allQmlIcons;
 
     QTimer m_flushTimer;
     QTimer m_topmostTimer;

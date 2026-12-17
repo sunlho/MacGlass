@@ -20,7 +20,7 @@ Window {
     readonly property real screenY: targetScreen ? targetScreen.virtualY : 0
     readonly property real screenAvailH: targetScreen ? targetScreen.desktopAvailableHeight : Screen.desktopAvailableHeight
 
-    readonly property bool isDark: settingsStore.themeMode !== "light"
+    readonly property bool isDark: settingsStore.effectiveDark
 
     // 原版 applySizing() 小屏防溢出自适应缩放
     readonly property int totalItemCount: dockController.pinnedItems.length

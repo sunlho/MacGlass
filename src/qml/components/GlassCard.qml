@@ -4,7 +4,7 @@ import QtQuick
 Item {
     id: card
 
-    property bool isDark: settingsStore.themeMode !== "light"
+    property bool isDark: settingsStore.effectiveDark
     property bool isTahoe: settingsStore.glassStyle !== "classic"
     property real radius: 14
     property bool interactive: false

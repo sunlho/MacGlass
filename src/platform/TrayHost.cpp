@@ -5,6 +5,7 @@
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QUuid>
 #include <QVariantMap>
 
@@ -19,6 +20,101 @@
 namespace macglass {
 
 namespace {
+
+QString firstTipLine(const QString& tip)
+{
+    const QStringList lines = tip.split(QRegularExpression(QStringLiteral("\\r?\\n")), Qt::SkipEmptyParts);
+    return lines.isEmpty() ? QString() : lines.first().trimmed();
+}
+
+QString traySystemKind(const TrayIconInfo& ic)
+{
+    if (ic.processName.compare(QLatin1String("explorer"), Qt::CaseInsensitive) != 0) {
+        return {};
+    }
+    const QString tip = ic.tip;
+    static const QRegularExpression reBattery(
+        QStringLiteral("电池|电源|充电|剩余|Battery|charging|plugged"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression reVolume(
+        QStringLiteral("音量|扬声器|耳机|声音|静音|Speaker|Headphone|Volume|Mute|Audio"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression reBluetooth(
+        QStringLiteral("蓝牙|Bluetooth"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression reNetwork(
+        QStringLiteral("网络|Internet|Wi-?Fi|WLAN|以太网|Ethernet|无线|Network"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    if (reBattery.match(tip).hasMatch()) {
+        return QStringLiteral("battery");
+    }
+    if (reVolume.match(tip).hasMatch() || ic.uid == 100) {
+        return QStringLiteral("volume");
+    }
+    if (reBluetooth.match(tip).hasMatch()) {
+        return QStringLiteral("bluetooth");
+    }
+    if (reNetwork.match(tip).hasMatch() || ic.uid == 49540) {
+        return QStringLiteral("network");
+    }
+    return {};
+}
+
+QString trayFilterKey(const TrayIconInfo& ic)
+{
+    const QString proc = ic.processName.trimmed().toLower();
+    if (proc == QLatin1String("explorer")) {
+        const QString kind = traySystemKind(ic);
+        if (!kind.isEmpty()) {
+            return QStringLiteral("explorer:") + kind;
+        }
+        if (ic.id.startsWith(QLatin1Char('g'))) {
+            return QStringLiteral("explorer:") + ic.id.toLower();
+        }
+        return QStringLiteral("explorer:") + QString::number(ic.uid);
+    }
+    if (!proc.isEmpty()) {
+        return proc;
+    }
+    return ic.id.toLower();
+}
+
+QString trayDisplayName(const TrayIconInfo& ic, const QString& filterKey)
+{
+    if (filterKey == QLatin1String("explorer:volume")) {
+        return QStringLiteral("扬声器");
+    }
+    if (filterKey == QLatin1String("explorer:network")) {
+        return QStringLiteral("网络");
+    }
+    if (filterKey == QLatin1String("explorer:battery")) {
+        return QStringLiteral("电源");
+    }
+    if (filterKey == QLatin1String("explorer:bluetooth")) {
+        return QStringLiteral("蓝牙");
+    }
+    if (filterKey == QLatin1String("taskmgr")) {
+        return QStringLiteral("任务管理器");
+    }
+    if (filterKey == QLatin1String("ravcpl64")) {
+        return QStringLiteral("Realtek 高清晰音频管理器");
+    }
+    const QString line = firstTipLine(ic.tip);
+    if (!line.isEmpty()) {
+        return line;
+    }
+    return ic.processName.isEmpty() ? filterKey : ic.processName;
+}
+
+QString traySubtitle(const TrayIconInfo& ic, const QString& displayName)
+{
+    const QString line = firstTipLine(ic.tip);
+    if (!line.isEmpty() && line != displayName) {
+        return line;
+    }
+    return ic.processName;
+}
 
 #ifdef _WIN32
 constexpr int kTraySig = 0x34753423;
@@ -639,6 +735,23 @@ bool TrayHost::handleIconRect(const void* data, int cb, qintptr& outResult)
 #endif
 }
 
+void TrayHost::setHiddenTrayKeys(const QStringList& keys)
+{
+    QSet<QString> next;
+    next.reserve(keys.size());
+    for (const QString& k : keys) {
+        const QString norm = k.trimmed().toLower();
+        if (!norm.isEmpty()) {
+            next.insert(norm);
+        }
+    }
+    if (next == m_hiddenTrayKeys) {
+        return;
+    }
+    m_hiddenTrayKeys = std::move(next);
+    flushIcons();
+}
+
 void TrayHost::flushIcons()
 {
     m_flushPending = false;
@@ -663,13 +776,25 @@ void TrayHost::flushIcons()
     });
 
     QVariantList next;
+    QVariantList nextAll;
+    QSet<QString> seenFilterKeys;
     next.reserve(list.size());
+    nextAll.reserve(list.size());
     for (const auto& ic : list) {
+        const QString filterKey = trayFilterKey(ic);
+        const bool filtered = m_hiddenTrayKeys.contains(filterKey);
+        const QString displayName = trayDisplayName(ic, filterKey);
+        const QString subtitle = traySubtitle(ic, displayName);
+
         QVariantMap m;
         m.insert(QStringLiteral("id"), ic.id);
+        m.insert(QStringLiteral("filterKey"), filterKey);
         m.insert(QStringLiteral("tip"), ic.tip.isEmpty() ? ic.processName : ic.tip);
+        m.insert(QStringLiteral("displayName"), displayName);
+        m.insert(QStringLiteral("subtitle"), subtitle);
         m.insert(QStringLiteral("processName"), ic.processName);
         m.insert(QStringLiteral("exePath"), ic.exePath);
+        m.insert(QStringLiteral("filtered"), filtered);
 
         bool hasTrayImg = false;
         {
@@ -685,10 +810,18 @@ void TrayHost::flushIcons()
         } else {
             m.insert(QStringLiteral("iconUrl"), QString());
         }
-        next.push_back(std::move(m));
+
+        if (!seenFilterKeys.contains(filterKey)) {
+            seenFilterKeys.insert(filterKey);
+            nextAll.push_back(m);
+        }
+        if (!filtered) {
+            next.push_back(std::move(m));
+        }
     }
 
     m_qmlIcons = std::move(next);
+    m_allQmlIcons = std::move(nextAll);
     emit iconsChanged();
 }
 

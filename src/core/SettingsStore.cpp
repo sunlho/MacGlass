@@ -4,8 +4,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QSaveFile>
 #include <QSettings>
+#include <QStyleHints>
 #include <algorithm>
 #include <nlohmann/json.hpp>
 
@@ -19,11 +21,52 @@
 
 namespace macglass {
 
+namespace {
+
+bool detectSystemDark()
+{
+    if (auto* hints = QGuiApplication::styleHints()) {
+        const Qt::ColorScheme scheme = hints->colorScheme();
+        if (scheme == Qt::ColorScheme::Dark) {
+            return true;
+        }
+        if (scheme == Qt::ColorScheme::Light) {
+            return false;
+        }
+    }
+#ifdef _WIN32
+    QSettings personalize(
+        QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        QSettings::NativeFormat);
+    if (personalize.contains(QStringLiteral("AppsUseLightTheme"))) {
+        return personalize.value(QStringLiteral("AppsUseLightTheme"), 0).toInt() == 0;
+    }
+#endif
+    return true;
+}
+
+} // namespace
+
 SettingsStore::SettingsStore(QString userDataDir, QObject* parent)
     : QObject(parent)
     , m_userDataDir(std::move(userDataDir))
+    , m_systemDark(detectSystemDark())
     , m_pinnedApps(defaultPinnedApps())
+    , m_hiddenTrayApps(defaultHiddenTrayApps())
 {
+    if (auto* hints = QGuiApplication::styleHints()) {
+        connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
+            const bool next = detectSystemDark();
+            if (next == m_systemDark) {
+                return;
+            }
+            const bool wasEffective = effectiveDark();
+            m_systemDark = next;
+            if (effectiveDark() != wasEffective) {
+                emit effectiveDarkChanged();
+            }
+        });
+    }
     load();
 }
 
@@ -37,6 +80,16 @@ QVector<PinnedAppItem> SettingsStore::defaultPinnedApps()
         {QStringLiteral("notes"), QStringLiteral("备忘录"), QStringLiteral("notes"), QStringLiteral("notepad"), QStringLiteral("notepad")},
         {QStringLiteral("calc"), QStringLiteral("计算器"), QStringLiteral("calc"), QStringLiteral("calc"), QStringLiteral("calculatorapp")},
         {QStringLiteral("settings"), QStringLiteral("系统设置"), QStringLiteral("settings"), QStringLiteral("ms-settings:"), QStringLiteral("systemsettings")},
+    };
+}
+
+QStringList SettingsStore::defaultHiddenTrayApps()
+{
+    return {
+        QStringLiteral("ravcpl64"),
+        QStringLiteral("explorer:volume"),
+        QStringLiteral("explorer:network"),
+        QStringLiteral("taskmgr"),
     };
 }
 
@@ -104,6 +157,9 @@ void SettingsStore::load()
             if (s.contains("autoStart") && s["autoStart"].is_boolean()) {
                 m_autoStart = s["autoStart"].get<bool>();
             }
+            if (s.contains("clickWallpaperReveal") && s["clickWallpaperReveal"].is_boolean()) {
+                m_clickWallpaperReveal = s["clickWallpaperReveal"].get<bool>();
+            }
             if (s.contains("doNotDisturb") && s["doNotDisturb"].is_boolean()) {
                 m_doNotDisturb = s["doNotDisturb"].get<bool>();
             }
@@ -114,6 +170,9 @@ void SettingsStore::load()
                     || tab == QLatin1String("shelf")) {
                     m_islandLastTab = tab;
                 }
+            }
+            if (s.contains("trayFilterInitialized") && s["trayFilterInitialized"].is_boolean()) {
+                m_trayFilterInitialized = s["trayFilterInitialized"].get<bool>();
             }
         }
 #ifdef _WIN32
@@ -142,6 +201,33 @@ void SettingsStore::load()
             if (!loaded.isEmpty()) {
                 m_pinnedApps = std::move(loaded);
             }
+        }
+
+        if (doc.contains("hiddenTrayApps") && doc["hiddenTrayApps"].is_array()) {
+            QStringList loaded;
+            for (const auto& item : doc["hiddenTrayApps"]) {
+                if (!item.is_string()) {
+                    continue;
+                }
+                const QString key = QString::fromStdString(item.get<std::string>()).trimmed().toLower();
+                if (!key.isEmpty() && !loaded.contains(key)) {
+                    loaded.push_back(key);
+                }
+            }
+            if (m_trayFilterInitialized) {
+                m_hiddenTrayApps = std::move(loaded);
+            } else {
+                // 首次启用托盘默认过滤时，保留原有条目并合并默认隐藏项
+                QStringList merged = defaultHiddenTrayApps();
+                for (const QString& key : loaded) {
+                    if (!merged.contains(key)) {
+                        merged.push_back(key);
+                    }
+                }
+                m_hiddenTrayApps = std::move(merged);
+            }
+        } else if (m_trayFilterInitialized) {
+            m_hiddenTrayApps.clear();
         }
     } catch (...) {
         // 配置文件损坏时安全回退到默认值
@@ -184,8 +270,10 @@ bool SettingsStore::save() const
     doc["settings"]["themeMode"] = m_themeMode.toStdString();
     doc["settings"]["glassStyle"] = m_glassStyle.toStdString();
     doc["settings"]["autoStart"] = m_autoStart;
+    doc["settings"]["clickWallpaperReveal"] = m_clickWallpaperReveal;
     doc["settings"]["doNotDisturb"] = m_doNotDisturb;
     doc["settings"]["islandLastTab"] = m_islandLastTab.toStdString();
+    doc["settings"]["trayFilterInitialized"] = true;
 
     nlohmann::json pinned = nlohmann::json::array();
     for (const auto& app : m_pinnedApps) {
@@ -198,6 +286,12 @@ bool SettingsStore::save() const
         });
     }
     doc["pinnedApps"] = std::move(pinned);
+
+    nlohmann::json hiddenTray = nlohmann::json::array();
+    for (const QString& key : m_hiddenTrayApps) {
+        hiddenTray.push_back(key.toStdString());
+    }
+    doc["hiddenTrayApps"] = std::move(hiddenTray);
 
     QSaveFile out(path);
     if (!out.open(QIODevice::WriteOnly)) {
@@ -291,14 +385,32 @@ void SettingsStore::setHideWindowsTaskbar(bool hide)
     emit settingsChanged();
 }
 
+bool SettingsStore::effectiveDark() const
+{
+    if (m_themeMode == QLatin1String("light")) {
+        return false;
+    }
+    if (m_themeMode == QLatin1String("auto")) {
+        return m_systemDark;
+    }
+    return true;
+}
+
 void SettingsStore::setThemeMode(const QString& mode)
 {
     if (m_themeMode == mode) {
         return;
     }
+    const bool wasEffective = effectiveDark();
     m_themeMode = mode;
+    if (m_themeMode == QLatin1String("auto")) {
+        m_systemDark = detectSystemDark();
+    }
     save();
     emit settingsChanged();
+    if (effectiveDark() != wasEffective) {
+        emit effectiveDarkChanged();
+    }
 }
 
 void SettingsStore::setGlassStyle(const QString& style)
@@ -308,6 +420,16 @@ void SettingsStore::setGlassStyle(const QString& style)
         return;
     }
     m_glassStyle = QStringLiteral("tahoe");
+    save();
+    emit settingsChanged();
+}
+
+void SettingsStore::setClickWallpaperReveal(bool enabled)
+{
+    if (m_clickWallpaperReveal == enabled) {
+        return;
+    }
+    m_clickWallpaperReveal = enabled;
     save();
     emit settingsChanged();
 }
@@ -426,6 +548,42 @@ void SettingsStore::resetDefaultPinnedApps()
     m_pinnedApps = defaultPinnedApps();
     save();
     emit pinnedAppsChanged();
+}
+
+bool SettingsStore::isTrayAppHidden(const QString& key) const
+{
+    const QString norm = key.trimmed().toLower();
+    return !norm.isEmpty() && m_hiddenTrayApps.contains(norm);
+}
+
+void SettingsStore::setTrayAppHidden(const QString& key, bool hidden)
+{
+    const QString norm = key.trimmed().toLower();
+    if (norm.isEmpty()) {
+        return;
+    }
+    const bool currentlyHidden = m_hiddenTrayApps.contains(norm);
+    if (currentlyHidden == hidden && m_trayFilterInitialized) {
+        return;
+    }
+    m_trayFilterInitialized = true;
+    if (hidden) {
+        if (!currentlyHidden) {
+            m_hiddenTrayApps.push_back(norm);
+        }
+    } else {
+        m_hiddenTrayApps.removeAll(norm);
+    }
+    save();
+    emit hiddenTrayAppsChanged();
+}
+
+void SettingsStore::resetDefaultHiddenTrayApps()
+{
+    m_trayFilterInitialized = true;
+    m_hiddenTrayApps = defaultHiddenTrayApps();
+    save();
+    emit hiddenTrayAppsChanged();
 }
 
 } // namespace macglass

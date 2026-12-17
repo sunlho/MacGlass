@@ -6,7 +6,7 @@ Item {
 
     property string text: ""
     property bool active: false
-    property bool isDark: settingsStore.themeMode !== "light"
+    property bool isDark: settingsStore.effectiveDark
     property bool isTahoe: settingsStore.glassStyle !== "classic"
     property int fontSize: 12
     property real radius: 9

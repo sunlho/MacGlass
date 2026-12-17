@@ -5,7 +5,7 @@ import QtQuick.Controls
 Menu {
     id: glassMenu
 
-    property bool isDark: settingsStore.themeMode !== "light"
+    property bool isDark: settingsStore.effectiveDark
     property int minMenuWidth: 204
 
     // 模糊壁纸 Vibrancy 坐标对齐（Menu 非 Item 派生，需通过 parent/background 的 Item 附加属性取 Window.contentItem）

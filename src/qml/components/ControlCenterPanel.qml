@@ -5,7 +5,7 @@ import QtQuick.Layouts
 Item {
     id: ccRoot
 
-    property bool isDark: settingsStore.themeMode !== "light"
+    property bool isDark: settingsStore.effectiveDark
     property real vibX: 0
     property real vibY: 0
     property real vibW: Screen.width

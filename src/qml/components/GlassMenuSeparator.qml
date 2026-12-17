@@ -5,7 +5,7 @@ import QtQuick.Controls
 MenuSeparator {
     id: sep
 
-    property bool isDark: settingsStore.themeMode !== "light"
+    property bool isDark: settingsStore.effectiveDark
 
     topPadding: visible ? 4 : 0
     bottomPadding: visible ? 4 : 0

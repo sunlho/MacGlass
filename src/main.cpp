@@ -32,6 +32,7 @@
 #include "modules/menubar/ControlCenterController.h"
 #include "modules/menubar/MenuBarController.h"
 #include "platform/AppIconProvider.h"
+#include "platform/DesktopRevealService.h"
 #include "platform/DockBlurOverlay.h"
 #include "platform/ForegroundMonitor.h"
 #include "platform/NotificationListener.h"
@@ -92,8 +93,14 @@ int main(int argc, char* argv[])
     macglass::TaskbarManager taskbarManager;
     macglass::TrayHost trayHost;
     trayHost.setInterceptEnabled(settingsStore.hideWindowsTaskbar());
+    trayHost.setHiddenTrayKeys(settingsStore.hiddenTrayApps());
+    QObject::connect(&settingsStore, &macglass::SettingsStore::hiddenTrayAppsChanged,
+                     &trayHost, [&settingsStore, &trayHost]() {
+        trayHost.setHiddenTrayKeys(settingsStore.hiddenTrayApps());
+    });
     macglass::DockBlurOverlay dockBlur;
     macglass::Logger::setEmergencyCleanup([&taskbarManager, &trayHost, &dockBlur]() {
+        macglass::DesktopRevealService::restoreEmergency();
         dockBlur.hide();
         trayHost.stop();
         taskbarManager.restore();
@@ -124,9 +131,29 @@ int main(int argc, char* argv[])
     macglass::LaunchpadStore launchpadStore(QDir(config.userDataDir()).filePath(QStringLiteral("workspace/launchpad.db")));
     launchpadStore.open();
     macglass::LaunchpadController launchpadController(&launchpadStore, &settingsStore, &windowManager);
+    macglass::DesktopRevealService desktopReveal;
+    desktopReveal.setEnabled(settingsStore.clickWallpaperReveal());
+    desktopReveal.setGameFullscreen(foregroundMonitor.gameFullscreen());
+    QObject::connect(&settingsStore, &macglass::SettingsStore::settingsChanged,
+                     &desktopReveal, [&settingsStore, &desktopReveal]() {
+        desktopReveal.setEnabled(settingsStore.clickWallpaperReveal());
+    });
+    QObject::connect(&foregroundMonitor, &macglass::ForegroundMonitor::foregroundChanged,
+                     &desktopReveal, [&desktopReveal](quint64 hwnd, const QString&, const QString&) {
+        desktopReveal.onForegroundChanged(hwnd);
+    });
+    QObject::connect(&foregroundMonitor, &macglass::ForegroundMonitor::fullscreenChanged,
+                     &desktopReveal, [&desktopReveal](bool, bool gameFs, bool) {
+        desktopReveal.setGameFullscreen(gameFs);
+    });
+    QObject::connect(&launchpadController, &macglass::LaunchpadController::isOpenChanged,
+                     &desktopReveal, [&launchpadController, &desktopReveal]() {
+        desktopReveal.setSuppressed(launchpadController.isOpen());
+    });
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &taskbarManager,
-                     [&taskbarManager, &trayHost, &dockBlur, &foregroundMonitor, &perfMonitor]() {
+                     [&taskbarManager, &trayHost, &dockBlur, &foregroundMonitor, &perfMonitor, &desktopReveal]() {
+        desktopReveal.stop();
         perfMonitor.stopWatchdog();
         foregroundMonitor.stop();
         dockBlur.hide();
@@ -163,6 +190,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("menuBarController"), &menuBarController);
     engine.rootContext()->setContextProperty(QStringLiteral("controlCenter"), &controlCenterController);
     engine.rootContext()->setContextProperty(QStringLiteral("launchpadController"), &launchpadController);
+    engine.rootContext()->setContextProperty(QStringLiteral("desktopReveal"), &desktopReveal);
 
     QObject::connect(
         &engine,
@@ -193,6 +221,9 @@ int main(int argc, char* argv[])
 
     // QML 窗口全部加载完毕后再启动 TrayHost，确保进入 app.exec() 事件循环后零延迟接收所有应用的托盘上报
     trayHost.start();
+    if (options.moduleName == QLatin1String("all")) {
+        desktopReveal.start();
+    }
 
     const int exitCode = app.exec();
     macglass::Logger::shutdown();

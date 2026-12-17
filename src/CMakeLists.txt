@@ -18,6 +18,8 @@ qt_add_executable(MacGlass WIN32
     platform/AppIconProvider.cpp
     platform/PinyinSearch.h
     platform/PinyinSearch.cpp
+    platform/DesktopRevealService.h
+    platform/DesktopRevealService.cpp
     platform/DockBlurOverlay.h
     platform/DockBlurOverlay.cpp
     platform/ForegroundMonitor.h
@@ -111,6 +113,7 @@ target_link_libraries(MacGlass PRIVATE
     user32
     version
     comdlg32
+    winmm
 )
 
 set_target_properties(MacGlass PROPERTIES

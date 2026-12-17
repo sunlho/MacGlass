@@ -5,7 +5,7 @@ import QtQuick.Effects
 Item {
     id: surface
 
-    property bool isDark: settingsStore.themeMode !== "light"
+    property bool isDark: settingsStore.effectiveDark
     property string glassStyle: settingsStore.glassStyle
     property string variant: "panel"                     // "dock" | "panel" | "popover"
     property real radius: 16
