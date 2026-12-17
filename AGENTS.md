@@ -32,7 +32,7 @@ cmake --preset qt-mingw-release
 - **QML 注册**：在 `src/qml/` 下新增 `.qml` 文件后，必须同步添加到 `src/CMakeLists.txt` 的 `qt_add_qml_module(MacGlass ... QML_FILES ...)` 中。
 - **QML 属性与启动验证**：
   - `font.pixelSize` 必须为整数（严禁直接照搬 CSS 的 `12.5`、`10.5` 等小数，否则运行时会触发 `Invalid property assignment: int expected` 导致窗口加载失败并直接退出）；`Row`/`Column` 定位器子项不得绑定 `anchors.baseline` 等垂直锚点，需基线对齐时改用 `RowLayout` + `Layout.alignment: Qt.AlignBaseline`。
-  - 修改或新增 QML 后，链接完成应用临时隔离的 `APPDATA`（写入 `mac-glass-shell\workspace\state.json` 且 `"hideWindowsTaskbar": false`，不干扰系统任务栏）配合 `QT_FORCE_STDERR_LOGGING=1` 冒烟启动对应 `--module=...`，确认无 QML 加载错误后再交付。
+  - 修改或新增 QML 后，链接完成应用临时隔离的 `APPDATA`（写入 `MacGlass\workspace\state.json` 且 `"hideWindowsTaskbar": false`，不干扰系统任务栏）配合 `QT_FORCE_STDERR_LOGGING=1` 冒烟启动对应 `--module=...`，确认无 QML 加载错误后再交付。
 
 ## 打包发布（CPack）
 打包前先完成 Release 构建，再在 `build-qt/Release` 下调用 CPack（自动执行 `windeployqt` 收集 Qt6 运行时/QML/插件，并打包 `services/` 辅助文件）：
@@ -53,5 +53,5 @@ cmake --preset qt-mingw-release
 - **系统托盘拦截（`src/platform/TrayHost.cpp`）**：
   - `trayHost.start()` 放在 QML 全部加载完毕、进入 `app.exec()` 之前调用，首次 `TaskbarCreated` 广播延后到事件循环就绪后发出，避免同步 `WM_COPYDATA` 超时。
   - 转发 `WM_COPYDATA` 给真 Explorer 后须立即检测并抢回假 `Shell_TrayWnd` 的 `HWND_TOPMOST` Z-Order，防止先发 `NIM_DELETE` 再发 `NIM_ADD` 的应用被真任务栏截胡。
-- **用户数据目录**：运行时配置与 SQLite 位于 `%APPDATA%\mac-glass-shell\workspace\`（`state.json`、`launchpad.db`）。
+- **用户数据目录**：运行时配置与 SQLite 位于 `%APPDATA%\MacGlass\workspace\`（`state.json`、`launchpad.db`）；首次启动时若该目录尚不存在且存在旧版 `%APPDATA%\mac-glass-shell`，会自动迁移核心数据文件。
 - **Windows MinGW 时区陷阱（`TZ=Asia/Shanghai` 少 8 小时）**：MinGW CRT 的 `_tzset()` 无法解析 IANA 格式的 `TZ` 环境变量（如 `TZ=Asia/Shanghai`），会导致 `QDateTime` / `QTime` / `localtime` / `spdlog` 全部回退到 UTC+0（比北京时间慢 8 小时）。`src/main.cpp` 已在 `main()` 最早期调用 `SetEnvironmentVariableW(L"TZ", nullptr)` + `_putenv_s("TZ", "")` + `_tzset()` 统一兜底，勿移除该逻辑；若启动子进程或测试工具同样遇到时间少 8 小时，优先排查 `TZ` 环境变量。

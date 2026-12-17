@@ -147,8 +147,9 @@ std::wstring writeMiniDumpFile(EXCEPTION_POINTERS* ep)
         mei.ExceptionPointers = ep;
         mei.ClientPointers = FALSE;
 
+        // 仅保留异常上下文、模块列表与线程栈（~200KB）；不启用 MiniDumpWithDataSegs 以避免把上百个 DLL 数据段全部落盘（~50MB）
         const auto dumpType = static_cast<MINIDUMP_TYPE>(
-            MiniDumpWithDataSegs | MiniDumpWithHandleData | MiniDumpWithThreadInfo);
+            MiniDumpNormal | MiniDumpWithThreadInfo);
         writeDump(GetCurrentProcess(), GetCurrentProcessId(), hFile,
                   dumpType, ep ? &mei : nullptr, nullptr, nullptr);
         CloseHandle(hFile);

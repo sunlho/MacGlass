@@ -20,6 +20,13 @@ Item {
 
         property bool showRefresh: weatherService.hasCity
 
+        function commitSelection(name, admin1, lat, lon) {
+            searchDebounce.stop()
+            cityInput.text = ""
+            cityInput.focus = false
+            weatherService.selectCity(name, admin1, lat, lon)
+        }
+
         Timer {
             id: searchDebounce
             interval: 300
@@ -221,14 +228,11 @@ Item {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    cityInput.text = ""
-                                    cityInput.focus = false
-                                    weatherService.selectCity(
-                                        modelData.name,
-                                        modelData.admin1 || "",
-                                        modelData.lat,
-                                        modelData.lon
-                                    )
+                                    const name = modelData.name || ""
+                                    const admin1 = modelData.admin1 || ""
+                                    const lat = modelData.lat
+                                    const lon = modelData.lon
+                                    searchWrap.commitSelection(name, admin1, lat, lon)
                                 }
                             }
                         }

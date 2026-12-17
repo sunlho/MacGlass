@@ -663,7 +663,7 @@ static QString& cachedWindowsTerminalSlot()
     static QString s_cached;
     if (!s_initialized) {
         s_initialized = true;
-        QSettings settings(QStringLiteral("MacGlass"), QStringLiteral("MacGlass"));
+        QSettings settings(QStringLiteral("MacGlass"));
         s_cached = settings.value(QStringLiteral("cachedWindowsTerminalPath")).toString().trimmed();
     }
     return s_cached;
@@ -671,7 +671,7 @@ static QString& cachedWindowsTerminalSlot()
 
 static void saveCachedWindowsTerminalExe(const QString& path)
 {
-    QSettings settings(QStringLiteral("MacGlass"), QStringLiteral("MacGlass"));
+    QSettings settings(QStringLiteral("MacGlass"));
     if (path.isEmpty()) {
         settings.remove(QStringLiteral("cachedWindowsTerminalPath"));
     } else {

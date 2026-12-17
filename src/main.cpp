@@ -54,7 +54,7 @@ int main(int argc, char* argv[])
 #endif
 
     QGuiApplication app(argc, argv);
-    app.setOrganizationName(QStringLiteral("MacGlass"));
+    // 仅设置 applicationName（不设置重复的 organizationName），避免 Qt 缓存路径出现 %LOCALAPPDATA%\MacGlass\MacGlass 双层目录
     app.setApplicationName(QStringLiteral("MacGlass"));
     app.setApplicationVersion(QStringLiteral("1.5.0"));
 

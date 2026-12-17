@@ -439,10 +439,11 @@ void WeatherService::refresh(bool force)
         return;
     }
 
-    if (m_weatherReply) {
-        m_weatherReply->abort();
-        m_weatherReply->deleteLater();
+    if (QNetworkReply* old = m_weatherReply) {
         m_weatherReply = nullptr;
+        old->disconnect(this);
+        old->abort();
+        old->deleteLater();
     }
 
     m_loading = true;
@@ -627,10 +628,11 @@ void WeatherService::refresh(bool force)
 void WeatherService::searchCity(const QString& query)
 {
     const QString trimmed = query.trimmed().left(60);
-    if (m_searchReply) {
-        m_searchReply->abort();
-        m_searchReply->deleteLater();
+    if (QNetworkReply* old = m_searchReply) {
         m_searchReply = nullptr;
+        old->disconnect(this);
+        old->abort();
+        old->deleteLater();
     }
 
     if (trimmed.isEmpty()) {
@@ -705,10 +707,11 @@ void WeatherService::searchCity(const QString& query)
 
 void WeatherService::clearSearchResults()
 {
-    if (m_searchReply) {
-        m_searchReply->abort();
-        m_searchReply->deleteLater();
+    if (QNetworkReply* old = m_searchReply) {
         m_searchReply = nullptr;
+        old->disconnect(this);
+        old->abort();
+        old->deleteLater();
     }
     if (!m_searchResults.isEmpty() || m_searching) {
         m_searchResults.clear();
@@ -764,10 +767,11 @@ void WeatherService::startLocateStep(int providerIndex)
         return;
     }
 
-    if (m_locateReply) {
-        m_locateReply->abort();
-        m_locateReply->deleteLater();
+    if (QNetworkReply* old = m_locateReply) {
         m_locateReply = nullptr;
+        old->disconnect(this);
+        old->abort();
+        old->deleteLater();
     }
 
     QNetworkRequest req{QUrl(kProviders[providerIndex])};
