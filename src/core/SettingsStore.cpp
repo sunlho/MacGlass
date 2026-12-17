@@ -104,6 +104,9 @@ void SettingsStore::load()
             if (s.contains("autoStart") && s["autoStart"].is_boolean()) {
                 m_autoStart = s["autoStart"].get<bool>();
             }
+            if (s.contains("doNotDisturb") && s["doNotDisturb"].is_boolean()) {
+                m_doNotDisturb = s["doNotDisturb"].get<bool>();
+            }
             if (s.contains("islandLastTab") && s["islandLastTab"].is_string()) {
                 const QString tab = QString::fromStdString(s["islandLastTab"].get<std::string>());
                 if (tab == QLatin1String("music") || tab == QLatin1String("timer")
@@ -181,6 +184,7 @@ bool SettingsStore::save() const
     doc["settings"]["themeMode"] = m_themeMode.toStdString();
     doc["settings"]["glassStyle"] = m_glassStyle.toStdString();
     doc["settings"]["autoStart"] = m_autoStart;
+    doc["settings"]["doNotDisturb"] = m_doNotDisturb;
     doc["settings"]["islandLastTab"] = m_islandLastTab.toStdString();
 
     nlohmann::json pinned = nlohmann::json::array();
@@ -324,6 +328,16 @@ void SettingsStore::setAutoStart(bool enabled)
         runKey.remove(QStringLiteral("MacGlass"));
     }
 #endif
+    save();
+    emit settingsChanged();
+}
+
+void SettingsStore::setDoNotDisturb(bool enabled)
+{
+    if (m_doNotDisturb == enabled) {
+        return;
+    }
+    m_doNotDisturb = enabled;
     save();
     emit settingsChanged();
 }

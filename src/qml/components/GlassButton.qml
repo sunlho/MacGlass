@@ -46,20 +46,6 @@ Item {
 
         Behavior on color { ColorAnimation { duration: 130 } }
 
-        // 顶部 1px 细微高光
-        Rectangle {
-            visible: btn.isTahoe
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: 6
-            anchors.rightMargin: 6
-            anchors.topMargin: 1
-            height: 1
-            color: btn.active ? Qt.rgba(1, 1, 1, 0.35)
-                              : (btn.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.65))
-        }
-
         Text {
             id: label
             anchors.centerIn: parent

@@ -69,7 +69,7 @@ Window {
     x: Screen.virtualX
     y: Screen.virtualY
     width: Screen.width
-    height: 520
+    height: Screen.height
     visible: true
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
@@ -611,7 +611,8 @@ Window {
                     var next = !mbRoot.quickCcOpen
                     mbRoot.closeAllPopovers()
                     if (next) {
-                        mbRoot.quickCcPopoverX = mbRoot.anchorPopoverX(btnCc, 210)
+                        mbRoot.quickCcPopoverX = mbRoot.anchorPopoverX(btnCc, 336)
+                        quickCcPopover.openPanel()
                     }
                     mbRoot.quickCcOpen = next
                 }
@@ -882,7 +883,7 @@ Window {
         x: mbRoot.memPopoverX
         y: mbRoot.barHeight + 4
         width: 224
-        height: 96
+        height: 128
 
         GlassSurface {
             anchors.fill: parent
@@ -911,9 +912,43 @@ Window {
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
             }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 26
+                radius: 7
+                color: controlCenter.perfTrimDone
+                       ? Qt.rgba(0.19, 0.82, 0.35, 0.22)
+                       : (memTrimMouse.containsMouse
+                          ? (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10))
+                          : (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.06)))
+                border.width: 1
+                border.color: controlCenter.perfTrimDone
+                              ? Qt.rgba(0.19, 0.82, 0.35, 0.42)
+                              : (mbRoot.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.08))
+                opacity: controlCenter.perfTrimming ? 0.6 : 1.0
+
+                Text {
+                    anchors.centerIn: parent
+                    text: controlCenter.perfTrimText
+                    color: controlCenter.perfTrimDone
+                           ? (mbRoot.isDark ? "#30D158" : "#1B8F34")
+                           : (mbRoot.isDark ? "#FFFFFF" : "#1D1D1F")
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+
+                MouseArea {
+                    id: memTrimMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: !controlCenter.perfTrimming
+                    onClicked: controlCenter.trimMemory()
+                }
+            }
             GlassButton {
                 Layout.fillWidth: true
-                height: 26
+                Layout.preferredHeight: 26
+                radius: 7
                 text: "打开任务管理器"
                 onClicked: {
                     mbRoot.memPopoverOpen = false
@@ -923,34 +958,25 @@ Window {
         }
     }
 
-    // ---- 快捷控制中心小浮窗（复用 GlassSurface + GlassButton） ----
-    Item {
+    // ---- macOS 27 液态玻璃控制中心 ----
+    ControlCenterPanel {
         id: quickCcPopover
         visible: mbRoot.quickCcOpen
         x: mbRoot.quickCcPopoverX
-        y: mbRoot.barHeight + 4
-        width: 210
-        height: 58
+        y: mbRoot.barHeight + 6
+        isDark: mbRoot.isDark
+        vibX: quickCcPopover.x
+        vibY: quickCcPopover.y
+        vibW: Screen.width
+        vibH: Screen.height
+        focus: mbRoot.quickCcOpen
+        onCloseRequested: mbRoot.quickCcOpen = false
 
-        GlassSurface {
-            anchors.fill: parent
-            variant: "popover"
-            isDark: mbRoot.isDark
-            vibX: quickCcPopover.x
-            vibY: quickCcPopover.y
-            vibW: Screen.width
-            vibH: Screen.height
-            radius: 12
-        }
-
-        GlassButton {
-            anchors.fill: parent
-            anchors.margins: 12
-            radius: 9
-            text: "打开 MacGlass 设置"
-            onClicked: {
+        Keys.onEscapePressed: {
+            if (activeDetail.length > 0) {
+                closeDetail()
+            } else {
                 mbRoot.quickCcOpen = false
-                settingsStore.openSettings("appearance")
             }
         }
     }

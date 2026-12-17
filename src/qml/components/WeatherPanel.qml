@@ -38,6 +38,47 @@ Item {
             anchors.fill: parent
             spacing: 6
 
+            // 定位按钮 (.hb)
+            Rectangle {
+                Layout.preferredHeight: 24
+                Layout.preferredWidth: locRow.implicitWidth + 18
+                radius: 7
+                color: locMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.10)
+                opacity: weatherService.locating ? 0.45 : 1.0
+
+                Row {
+                    id: locRow
+                    anchors.centerIn: parent
+                    spacing: 4
+
+                    Image {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 12
+                        height: 12
+                        source: "image://wxicon/ui/location/ffffff"
+                        sourceSize.width: 24
+                        sourceSize.height: 24
+                        smooth: true
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: weatherService.locating ? "定位中" : "定位"
+                        color: "#FFFFFF"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                }
+
+                MouseArea {
+                    id: locMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: !weatherService.locating
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: weatherService.autoLocate()
+                }
+            }
+
             // 城市搜索输入框 (.hin)
             Rectangle {
                 Layout.fillWidth: true
@@ -80,47 +121,6 @@ Item {
                         font.pixelSize: 12
                         visible: !cityInput.text && !cityInput.activeFocus
                     }
-                }
-            }
-
-            // 定位按钮 (.hb)
-            Rectangle {
-                Layout.preferredHeight: 24
-                Layout.preferredWidth: locRow.implicitWidth + 18
-                radius: 7
-                color: locMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.10)
-                opacity: weatherService.locating ? 0.45 : 1.0
-
-                Row {
-                    id: locRow
-                    anchors.centerIn: parent
-                    spacing: 4
-
-                    Image {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 12
-                        height: 12
-                        source: "image://wxicon/ui/location/ffffff"
-                        sourceSize.width: 24
-                        sourceSize.height: 24
-                        smooth: true
-                    }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: weatherService.locating ? "定位中" : "定位"
-                        color: "#FFFFFF"
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                    }
-                }
-
-                MouseArea {
-                    id: locMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    enabled: !weatherService.locating
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: weatherService.autoLocate()
                 }
             }
 
@@ -247,6 +247,8 @@ Item {
         visible: !weatherService.hasCity
         anchors.fill: parent
         radius: 18
+        bottomLeftRadius: 26
+        bottomRightRadius: 26
         color: Qt.rgba(1, 1, 1, 0.065)
 
         Column {
@@ -292,6 +294,8 @@ Item {
         visible: weatherService.hasCity && !weatherService.hasData
         anchors.fill: parent
         radius: 18
+        bottomLeftRadius: 26
+        bottomRightRadius: 26
         color: Qt.rgba(1, 1, 1, 0.065)
 
         ColumnLayout {
@@ -328,6 +332,7 @@ Item {
             Layout.preferredWidth: 300
             Layout.fillHeight: true
             radius: 18
+            bottomLeftRadius: 26
             clip: true
 
             gradient: Gradient {
@@ -490,6 +495,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             radius: 18
+            bottomRightRadius: 26
             color: Qt.rgba(1, 1, 1, 0.065)
 
             ColumnLayout {

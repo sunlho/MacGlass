@@ -28,6 +28,7 @@ class SettingsStore : public QObject {
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY settingsChanged)
     Q_PROPERTY(QString glassStyle READ glassStyle WRITE setGlassStyle NOTIFY settingsChanged)
     Q_PROPERTY(bool autoStart READ autoStart WRITE setAutoStart NOTIFY settingsChanged)
+    Q_PROPERTY(bool doNotDisturb READ doNotDisturb WRITE setDoNotDisturb NOTIFY settingsChanged)
     Q_PROPERTY(QString islandLastTab READ islandLastTab WRITE setIslandLastTab NOTIFY settingsChanged)
     Q_PROPERTY(QString configDir READ configDir CONSTANT)
 
@@ -48,6 +49,7 @@ public:
     QString themeMode() const { return m_themeMode; }
     QString glassStyle() const { return m_glassStyle; }
     bool autoStart() const { return m_autoStart; }
+    bool doNotDisturb() const { return m_doNotDisturb; }
     QString islandLastTab() const { return m_islandLastTab; }
     QString configDir() const { return m_userDataDir; }
 
@@ -62,6 +64,7 @@ public:
     void setThemeMode(const QString& mode);
     void setGlassStyle(const QString& style);
     void setAutoStart(bool enabled);
+    void setDoNotDisturb(bool enabled);
     void setIslandLastTab(const QString& tab);
 
     Q_INVOKABLE void openSettings(const QString& page = QString());
@@ -95,6 +98,7 @@ private:
     QString m_themeMode = QStringLiteral("dark");
     QString m_glassStyle = QStringLiteral("tahoe");
     bool m_autoStart = false;
+    bool m_doNotDisturb = false;
     QString m_islandLastTab = QStringLiteral("music");
     QVector<PinnedAppItem> m_pinnedApps;
 };

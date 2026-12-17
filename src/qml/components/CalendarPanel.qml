@@ -310,6 +310,7 @@ Item {
             Layout.preferredWidth: 372
             Layout.fillHeight: true
             radius: 18
+            bottomLeftRadius: 26
             color: Qt.rgba(1, 1, 1, 0.065)
 
             // 滚轮翻月（带 180ms 节流防止触控板连跳）
@@ -570,6 +571,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             radius: 18
+            bottomRightRadius: 26
             color: Qt.rgba(1, 1, 1, 0.065)
 
             // ---- 视图 A：当日日程列表 ----

@@ -55,7 +55,7 @@ Item {
         return isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.14)
     }
 
-    // 0. 原版 Vibrancy 模糊桌面壁纸垫底层（GPU MultiEffect 精确圆角遮罩裁切，Win10/11 零锯齿零卡顿）
+    // 0. Vibrancy 合成源：壁纸模糊层 + 半透明底色 + 顶部微光合并后再做一次圆角遮罩，彻底消除圆角处壁纸漏边/锯齿
     Item {
         id: vibSource
         anchors.fill: parent
@@ -71,6 +71,31 @@ Item {
             fillMode: Image.PreserveAspectCrop
             smooth: true
             cache: true
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: surface.tintColor
+            Behavior on color { ColorAnimation { duration: 180 } }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            opacity: 0.65
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: surface.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.48)
+                }
+                GradientStop {
+                    position: 0.30
+                    color: surface.isDark
+                           ? Qt.rgba(surface.ambientColor.r, surface.ambientColor.g, surface.ambientColor.b, 0.06)
+                           : Qt.rgba(1, 1, 1, 0.06)
+                }
+                GradientStop { position: 0.62; color: Qt.rgba(1, 1, 1, 0.0) }
+                GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0.0) }
+            }
         }
     }
 
@@ -94,13 +119,14 @@ Item {
         maskSpreadAtMin: 1.0
     }
 
-    // 1. 主玻璃底板
+    // 1. 非 Vibrancy 模式（Dock 或无壁纸回退）直接绘制圆角玻璃底板
     Rectangle {
         id: baseRect
+        visible: !surface.hasVibrancy
         anchors.fill: parent
         radius: surface.radius
         color: surface.tintColor
-        border.width: 1
+        border.width: surface.variant === "dock" ? 1 : 0
         border.color: surface.borderColor
         clip: true
         antialiasing: true
@@ -108,7 +134,7 @@ Item {
         Behavior on color { ColorAnimation { duration: 180 } }
         Behavior on border.color { ColorAnimation { duration: 180 } }
 
-        // 2. Tahoe 液态透明折射环境光层（Dock 保留通透折射泛光；控制中心/弹窗叠加原版极柔和壁纸主色微光）
+        // 2. Tahoe 液态透明折射环境光层
         Rectangle {
             anchors.fill: parent
             radius: surface.radius
@@ -139,19 +165,6 @@ Item {
                            : Qt.rgba(1, 1, 1, 0.0)
                 }
             }
-        }
-
-        // 3. 顶部 1px 玻璃高光描边（原版 --menu-edge / --panel-edge）
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: Math.max(8, surface.radius * 0.55)
-            anchors.rightMargin: Math.max(8, surface.radius * 0.55)
-            anchors.topMargin: 1
-            height: 1
-            color: surface.isDark ? Qt.rgba(1, 1, 1, 0.16)
-                                  : Qt.rgba(1, 1, 1, 0.85)
         }
     }
 }

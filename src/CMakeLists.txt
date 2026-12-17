@@ -52,6 +52,8 @@ qt_add_executable(MacGlass WIN32
     modules/launchpad/LaunchpadController.cpp
     modules/launchpad/LaunchpadStore.h
     modules/launchpad/LaunchpadStore.cpp
+    modules/menubar/ControlCenterController.h
+    modules/menubar/ControlCenterController.cpp
     modules/menubar/MenuBarController.h
     modules/menubar/MenuBarController.cpp
 )
@@ -77,6 +79,7 @@ qt_add_qml_module(MacGlass
         qml/components/GlassMenuItem.qml
         qml/components/GlassMenuSeparator.qml
         qml/components/CalendarPanel.qml
+        qml/components/ControlCenterPanel.qml
         qml/components/WeatherPanel.qml
 )
 

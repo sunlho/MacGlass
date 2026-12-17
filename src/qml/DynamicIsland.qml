@@ -745,6 +745,8 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 18
+                bottomLeftRadius: 22
+                bottomRightRadius: 22
                 color: Qt.rgba(1, 1, 1, 0.065)
                 clip: true
 

@@ -29,6 +29,7 @@
 #include "modules/island/WeatherService.h"
 #include "modules/launchpad/LaunchpadController.h"
 #include "modules/launchpad/LaunchpadStore.h"
+#include "modules/menubar/ControlCenterController.h"
 #include "modules/menubar/MenuBarController.h"
 #include "platform/AppIconProvider.h"
 #include "platform/DockBlurOverlay.h"
@@ -111,9 +112,15 @@ int main(int argc, char* argv[])
     macglass::WeatherService weatherService(config.userDataDir());
     macglass::NotificationListener notificationListener;
     QObject::connect(&notificationListener, &macglass::NotificationListener::notificationArrived,
-                     &islandController, &macglass::IslandController::pushSystemNotification);
+                     &islandController,
+                     [&settingsStore, &islandController](const macglass::SystemNotification& notif) {
+                         if (!settingsStore.doNotDisturb()) {
+                             islandController.pushSystemNotification(notif);
+                         }
+                     });
     notificationListener.start();
     macglass::MenuBarController menuBarController(&windowManager, &foregroundMonitor);
+    macglass::ControlCenterController controlCenterController(config.bridgeExePath());
     macglass::LaunchpadStore launchpadStore(QDir(config.userDataDir()).filePath(QStringLiteral("workspace/launchpad.db")));
     launchpadStore.open();
     macglass::LaunchpadController launchpadController(&launchpadStore, &settingsStore, &windowManager);
@@ -136,6 +143,7 @@ int main(int argc, char* argv[])
     engine.addImageProvider(QStringLiteral("lpicon"), new macglass::LaunchpadIconProvider(&launchpadStore));
     engine.addImageProvider(QStringLiteral("wallpaper"), new macglass::WallpaperImageProvider(&wallpaperBlur));
     engine.addImageProvider(QStringLiteral("wxicon"), new macglass::WeatherIconProvider());
+    engine.addImageProvider(QStringLiteral("ccicon"), new macglass::ControlCenterIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("appConfig"), &config);
     engine.rootContext()->setContextProperty(QStringLiteral("perfMonitor"), &perfMonitor);
     engine.rootContext()->setContextProperty(QStringLiteral("settingsStore"), &settingsStore);
@@ -153,6 +161,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("calendarService"), &calendarService);
     engine.rootContext()->setContextProperty(QStringLiteral("weatherService"), &weatherService);
     engine.rootContext()->setContextProperty(QStringLiteral("menuBarController"), &menuBarController);
+    engine.rootContext()->setContextProperty(QStringLiteral("controlCenter"), &controlCenterController);
     engine.rootContext()->setContextProperty(QStringLiteral("launchpadController"), &launchpadController);
 
     QObject::connect(

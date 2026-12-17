@@ -41,19 +41,6 @@ Item {
 
         Behavior on color { ColorAnimation { duration: 150 } }
         Behavior on border.color { ColorAnimation { duration: 150 } }
-
-        // 顶部 1px 玻璃微高光（仅深色 Tahoe 液态玻璃模式显示，浅色模式下不画突兀白线）
-        Rectangle {
-            visible: card.isDark && card.isTahoe
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: Math.max(8, card.radius * 0.6)
-            anchors.rightMargin: Math.max(8, card.radius * 0.6)
-            anchors.topMargin: 1
-            height: 1
-            color: Qt.rgba(1, 1, 1, 0.16)
-        }
     }
 
     Item {

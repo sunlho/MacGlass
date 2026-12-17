@@ -8,8 +8,9 @@ Menu {
     property bool isDark: settingsStore.themeMode !== "light"
     property int minMenuWidth: 204
 
-    // 模糊壁纸 Vibrancy 坐标对齐（全屏/顶栏窗口默认 0,0；Dock 窗口传入相对屏幕偏移）
-    property Item vibContentItem: Window.contentItem
+    // 模糊壁纸 Vibrancy 坐标对齐（Menu 非 Item 派生，需通过 parent/background 的 Item 附加属性取 Window.contentItem）
+    property Item vibContentItem: parent ? parent.Window.contentItem
+                                         : (background ? background.Window.contentItem : null)
     property real vibOriginX: 0
     property real vibOriginY: 0
     property real vibW: Screen.width
